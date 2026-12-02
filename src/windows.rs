@@ -55,7 +55,7 @@ impl EditorState {
             to,
             label: String::new(),
             arrow: ArrowType::Forward,
-            animated: true, // 預設開啟流動動畫，視覺效果最直覺
+            animated: false, // 預設開啟流動動畫，視覺效果最直覺
             stroke: None,
             stroke_width: None,
         });
