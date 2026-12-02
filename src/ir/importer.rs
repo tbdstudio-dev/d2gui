@@ -353,6 +353,7 @@ pub fn apply_explicit_props_from_d2(ir: &mut D2Ir, d2_source: &str) {
 
             if let Some(nid) = target_node_id {
                 ir.update_node(&nid, |node| match prop_name.as_str() {
+                    "shape" => node.shape = map_d2_shape(val),
                     "width" => node.width = val.parse::<u32>().ok(),
                     "height" => node.height = val.parse::<u32>().ok(),
                     "style.fill" => node.fill_color = Some(val.to_string()),
