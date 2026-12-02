@@ -1,12 +1,51 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-Hant">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>D2 GUI Editor</title>
+
+    <!-- 1. 基礎 SEO 標題與描述（建議包含核心關鍵字：D2、Diagram as Code、視覺化編輯器） -->
+    <title>D2 GUI Editor — 視覺化 Diagram as Code 架構圖編輯器</title>
+    <meta name="description" content="免費線上 D2 視覺化架構圖編輯器（Diagram as Code）。免死背語法，透過直覺拖拉與屬性面板即時生成乾淨的 D2 程式碼與動態 SVG 系統架構圖，支援純瀏覽器 WebAssembly 離線運算。" />
+    <meta name="keywords" content="D2, D2Lang, Diagram as Code, 系統架構圖, 流程圖工具, 視覺化編輯器, Rust, WebAssembly, SVG, draw.io 替代方案" />
+    <meta name="author" content="D2 GUI Editor" />
+    <meta name="robots" content="index, follow" />
+
+    <!-- 2. Open Graph（貼到 Facebook、Discord、LINE、LinkedIn 時會顯示漂亮預覽卡片） -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="D2 GUI Editor — 視覺化 Diagram as Code 架構圖編輯器" />
+    <meta property="og:description" content="結合視覺化拖拉與 Diagram as Code 優點，免死背語法，一鍵生成乾淨可進 Git 版控的 D2 程式碼與動態 SVG 圖表。" />
+    <!-- ⚠️ 上線後可將下方網址換成你的實際網址與分享縮圖（建議 1200x630） -->
+    <!-- <meta property="og:url" content="https://your-domain.com" /> -->
+    <!-- <meta property="og:image" content="https://your-domain.comog-preview.png" /> -->
+
+    <!-- 3. Twitter / X 卡片 -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="D2 GUI Editor — 視覺化 Diagram as Code 架構圖編輯器" />
+    <meta name="twitter:description" content="免死背語法，透過視覺化畫布即時生成乾淨的 D2 程式碼與動態 SVG 系統架構圖。" />
+
+    <!-- 4. Google 結構化資料 (JSON-LD)：讓搜尋引擎明確知道這是一個「免費線上開發者工具」 -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "D2 GUI Editor",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Web Browser (WebAssembly)",
+      "description": "視覺化 D2 (Diagram as Code) 系統架構圖編輯器，支援拖拉節點、容器群組、動態流動連線與即時 SVG 預覽。",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "TWD"
+      }
+    }
+    </script>
+
+    <!-- Trunk 資源與圖示 -->
     <link data-trunk rel="copy-dir" href="static/d2" />
     <link data-trunk rel="copy-file" href="public/favicon.png">
     <link rel="icon" type="image/png" href="/favicon.png">
+
     <style>
         html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
         canvas { width: 100%; height: 100%; display: block; }
@@ -29,7 +68,17 @@
 <body>
     <canvas id="the_canvas_id"></canvas>
     <!-- <div id="d2_svg_overlay"></div> -->
-    <iframe id="d2_svg_overlay" style="border: none;"></iframe>
+    <iframe id="d2_svg_overlay" style="border: none;" title="D2 SVG 預覽視窗"></iframe>
+
+    <!-- 5. 給不支援 JS 的爬蟲或無障礙讀屏器看的語意說明（不影響正常畫面） -->
+    <noscript>
+        <main style="padding: 2rem; font-family: sans-serif;">
+            <h1>D2 GUI Editor — 視覺化 Diagram as Code 架構圖編輯器</h1>
+            <p>這是一個基於 Rust 與 WebAssembly 開發的線上 D2 視覺化繪圖工具，幫助開發者不用死背語法就能快速建立系統架構圖、容器群組與動態連線，並匯出乾淨的 .d2 原始碼與 SVG 圖檔。</p>
+            <p>請開啟瀏覽器的 JavaScript 與 WebAssembly 支援以啟動視覺化畫布。</p>
+        </main>
+    </noscript>
+
     <!-- 1. 普通同步 script：在 egui 啟動前就先把全域函式註冊好 -->
     <script>
         window._d2Instance = null;
@@ -40,14 +89,12 @@
                 if (window._d2Instance) break;
                 await new Promise(r => setTimeout(r, 100));
             }
-            // 正確傳法：第二個參數直接傳 CompileOptions（不要再包一層 { options: ... }！）
             const result = await window._d2Instance.compile(code, {
                 target: "*",
                 animateInterval: 1200
             });
             return await window._d2Instance.render(result.diagram, result.renderOptions);
         };
-
 
         window.syncSvgOverlay = function(svgContent, x, y, w, h, visible) {
             const el = document.getElementById('d2_svg_overlay');
@@ -62,10 +109,10 @@
             el.style.width = w + 'px';
             el.style.height = h + 'px';
             if (typeof svgContent === "string") {
-                // 用 srcdoc 載入，瀏覽器會像開新分頁一樣原生執行 SVG 裡的所有輪播腳本
                 el.srcdoc = `<style>html,body{margin:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:white;}svg{width:100%;height:100%;}</style>${svgContent}`;
             }
         };
+
         window.downloadSvg = function(filename, svgContent) {
             const blob = new Blob([svgContent], { type: "image/svg+xml;charset=utf-8" });
             const url = URL.createObjectURL(blob);
@@ -77,50 +124,46 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         };
+
         window.parseD2ToStructuredJson = async function (d2Source) {
-          try {
-            for (let i = 0; i < 50; i++) {
-                if (window._d2Instance) break;
-                await new Promise(r => setTimeout(r, 100));
+            try {
+                for (let i = 0; i < 50; i++) {
+                    if (window._d2Instance) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                const result = await window._d2Instance.compile(d2Source);
+                const diagram = result.diagram;
+                console.log("D2 compiled diagram:", diagram);
+
+                const shapes = (diagram.shapes || []).map((s) => ({
+                    id: s.id,
+                    label: s.label ?? s.id,
+                    shape: s.shape || "rectangle",
+                    x: s.pos ? s.pos.x : 100,
+                    y: s.pos ? s.pos.y : 100,
+                    width: s.width || 140,
+                    height: s.height || 60,
+                    fill: s.style?.fill || null,
+                    font_color: s.style?.fontColor || null,
+                    icon: typeof s.icon === "string" ? s.icon : (s.icon?.url || s.icon?.href || null),
+                }));
+
+                const connections = (diagram.connections || []).map((c) => ({
+                    src: c.src,
+                    dst: c.dst,
+                    label: c.label || "",
+                    src_arrow: c.srcArrow || "none",
+                    dst_arrow: c.dstArrow || "triangle",
+                    animated: Boolean(c.style?.animated),
+                    stroke: c.style?.stroke || null,
+                    stroke_width: c.style?.strokeWidth ? String(c.style.strokeWidth) : null,
+                }));
+
+                return JSON.stringify({ ok: true, shapes, connections });
+            } catch (err) {
+                return JSON.stringify({ ok: false, error: String(err) });
             }
-            // 呼叫現有 d2.wasm 實例進行編譯與自動排版
-            const result = await window._d2Instance.compile(d2Source);
-            const diagram = result.diagram;
-            console.log("D2 compiled diagram:", diagram);
-
-            // 1. 萃取所有節點（含自動算好的座標、尺寸、形狀、顏色、圖示）
-            const shapes = (diagram.shapes || []).map((s) => ({
-                id: s.id,
-                label: s.label ?? s.id,
-                shape: s.shape || "rectangle",
-                x: s.pos ? s.pos.x : 100,
-                y: s.pos ? s.pos.y : 100,
-                width: s.width || 140,
-                height: s.height || 60,
-                fill: s.style?.fill || null,
-                font_color: s.style?.fontColor || null,
-                icon: typeof s.icon === "string" ? s.icon : (s.icon?.url || s.icon?.href || null),
-
-            }));
-
-            // 2. 萃取所有連線（含起終點路徑、箭頭方向、標籤、動畫、顏色、粗細）
-            const connections = (diagram.connections || []).map((c) => ({
-                src: c.src,
-                dst: c.dst,
-                label: c.label || "",
-                src_arrow: c.srcArrow || "none",
-                dst_arrow: c.dstArrow || "triangle",
-                animated: Boolean(c.style?.animated),
-                stroke: c.style?.stroke || null,
-                stroke_width: c.style?.strokeWidth ? String(c.style.strokeWidth) : null,
-            }));
-
-            return JSON.stringify({ ok: true, shapes, connections });
-        } catch (err) {
-            return JSON.stringify({ ok: false, error: String(err) });
-        }
         };
-
     </script>
 
     <!-- 2. Module script：在背景非同步載入並初始化官方 D2 引擎 -->
