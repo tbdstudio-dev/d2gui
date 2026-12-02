@@ -112,7 +112,7 @@ pub fn render_add_var_popup(ui: &mut egui::Ui, vars: &mut D2Vars, need_sync: &mu
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(is_valid, egui::Button::new("建立卡牌"))
+                    .add_enabled(is_valid, egui::Button::new("建立變數"))
                     .clicked()
                 {
                     vars.custom_vars.insert(
