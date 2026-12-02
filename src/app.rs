@@ -256,7 +256,7 @@ impl eframe::App for D2WrapApp {
 
                         ui.horizontal(|ui| {
                             ui.weak("Powered by");
-                            ui.strong("工作室名稱還在想");
+                            ui.hyperlink_to("工作室名稱還在想", "https://github.com/tbdstudio-dev/d2gui");
                             ui.weak("• © 2026 All Rights Reserved.");
                         });
                     });
