@@ -153,7 +153,8 @@ pub fn render_canvas_var_cards(
     egui::ScrollArea::horizontal()
         .id_salt("canvas_var_cards_scroll")
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // 強制頂端對齊，避免卡片縮小時往右排變成階梯狀往下掉
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                 for (k, var) in vars.iter_mut() {
                     let ref_count = ref_counts.get(k).copied().unwrap_or(0);
                     let can_delete = ref_count == 0;
@@ -167,7 +168,7 @@ pub fn render_canvas_var_cards(
                         } else {
                             (
                                 egui::Color32::from_rgb(100, 116, 139),
-                                egui::Color32::from_rgb(241, 245, 249), // 白天模式：乾淨冷灰白底
+                                egui::Color32::from_rgb(241, 245, 249),
                             )
                         }
                     } else if is_dark {
@@ -178,7 +179,7 @@ pub fn render_canvas_var_cards(
                     } else {
                         (
                             egui::Color32::from_rgb(203, 213, 225),
-                            egui::Color32::from_rgb(226, 232, 240), // 白天停用狀態：柔和淺灰底
+                            egui::Color32::from_rgb(226, 232, 240),
                         )
                     };
 
@@ -194,20 +195,25 @@ pub fn render_canvas_var_cards(
                     };
 
                     let card_resp = egui::Frame::new()
-                        .corner_radius(6.0)
+                        .corner_radius(5.0)
                         .fill(card_bg)
-                        .stroke(egui::Stroke::new(1.2, border_col))
-                        .inner_margin(egui::Margin::same(6))
+                        .stroke(egui::Stroke::new(1.0, border_col))
+                        .inner_margin(egui::Margin::same(3))
                         .show(ui, |ui| {
-                            ui.set_min_size(egui::vec2(120.0, 162.0));
-                            ui.set_max_size(egui::vec2(120.0, 162.0));
+                            ui.set_min_size(egui::vec2(86.0, 82.0));
+                            ui.set_max_size(egui::vec2(86.0, 82.0));
+                            ui.spacing_mut().item_spacing.y = 2.0;
 
                             ui.vertical(|ui| {
                                 // 1. 頂部標題列
                                 ui.horizontal(|ui| {
-                                    ui.strong(k);
+                                    ui.label(egui::RichText::new(k).strong().size(11.0));
                                     if ref_count > 0 {
-                                        ui.weak(format!("🔗{ref_count}"));
+                                        ui.label(
+                                            egui::RichText::new(format!("🔗{ref_count}"))
+                                                .weak()
+                                                .size(10.0),
+                                        );
                                     }
                                     let del_btn =
                                         ui.add_enabled(can_delete, egui::Button::new("✕").small());
@@ -220,21 +226,19 @@ pub fn render_canvas_var_cards(
                                     }
                                 });
 
-                                ui.add_space(4.0);
-
                                 // 2. 中央展示框：${var} 引用語法（點擊可複製）
                                 egui::Frame::new()
-                                    .corner_radius(4.0)
+                                    .corner_radius(3.0)
                                     .fill(syntax_box_bg)
                                     .stroke(egui::Stroke::new(1.0, syntax_box_border))
-                                    .inner_margin(egui::Margin::same(4))
+                                    .inner_margin(egui::Margin::same(2))
                                     .show(ui, |ui| {
-                                        ui.set_min_size(egui::vec2(110.0, 48.0));
-                                        ui.set_max_size(egui::vec2(110.0, 48.0));
+                                        ui.set_min_size(egui::vec2(80.0, 20.0));
+                                        ui.set_max_size(egui::vec2(80.0, 20.0));
                                         ui.centered_and_justified(|ui| {
                                             let syntax = format!("${{{k}}}");
                                             let lbl = egui::Label::new(
-                                                egui::RichText::new(&syntax).monospace(),
+                                                egui::RichText::new(&syntax).monospace().size(10.0),
                                             )
                                             .sense(egui::Sense::click());
                                             if ui
@@ -247,22 +251,28 @@ pub fn render_canvas_var_cards(
                                         });
                                     });
 
-                                ui.add_space(4.0);
-                                ui.separator();
-
                                 // 3. 底部變數值輸入 + 啟用 / 關聯虛細線雙開關
                                 *need_sync |= ui
                                     .add(
                                         egui::TextEdit::singleline(&mut var.value)
-                                            .hint_text("變數值...")
-                                            .desired_width(116.0),
+                                            .font(egui::FontId::proportional(10.5))
+                                            .hint_text("value...")
+                                            .desired_width(80.0),
                                     )
                                     .changed();
 
-                                ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    *need_sync |= ui.checkbox(&mut var.enabled, "啟用").changed();
-                                    ui.checkbox(&mut var.show_links, "虛線");
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    *need_sync |= ui
+                                        .checkbox(
+                                            &mut var.enabled,
+                                            egui::RichText::new("on").size(10.0),
+                                        )
+                                        .changed();
+                                    ui.checkbox(
+                                        &mut var.show_links,
+                                        egui::RichText::new("related").size(10.0),
+                                    );
                                 });
                             });
                         });

@@ -152,6 +152,8 @@ impl D2Vars {
         for (k, var) in &self.custom_vars {
             if var.enabled {
                 lines.push(format!("  {k}: \"{}\"", var.value));
+            } else {
+                lines.push(format!("  {k}: \"\""));
             }
         }
 

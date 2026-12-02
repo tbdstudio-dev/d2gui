@@ -602,7 +602,7 @@ impl EditorWindow for DiagramEditorWindow {
                 let dock_rect = egui::Rect::from_min_max(
                     egui::pos2(
                         canvas_rect.min.x + 10.0,
-                        (canvas_rect.max.y - 178.0).max(canvas_rect.min.y),
+                        (canvas_rect.max.y - 95.0).max(canvas_rect.min.y), // 👈 原本是 178.0，改為 95.0
                     ),
                     egui::pos2(canvas_rect.max.x - 10.0, canvas_rect.max.y - 8.0),
                 );
