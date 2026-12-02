@@ -41,6 +41,19 @@ impl D2Shape {
         D2Shape::Image,
     ];
 
+    /// D2 語法規則：該形狀是否允許作為容器
+    pub fn can_be_container(&self) -> bool {
+        !matches!(self, D2Shape::Image)
+    }
+
+    /// 根據當前物件的角色（是否為容器、未來也可加更多條件）回傳允許選擇的形狀清單
+    pub fn available_shapes(is_container: bool) -> impl Iterator<Item = D2Shape> {
+        Self::ALL
+            .iter()
+            .copied()
+            .filter(move |s| !is_container || s.can_be_container())
+    }
+
     pub fn as_d2(&self) -> &'static str {
         match self {
             D2Shape::Rectangle => "rectangle",

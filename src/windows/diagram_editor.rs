@@ -162,11 +162,7 @@ impl EditorWindow for DiagramEditorWindow {
                         .selected_text(node.shape.display_name())
                         .width(125.0)
                         .show_ui(ui, |ui| {
-                            for &shape in D2Shape::ALL {
-                                // 已經是容器時，不允許切換為 image 形狀
-                                if node.is_container && shape == D2Shape::Image {
-                                    continue;
-                                }
+                            for shape in D2Shape::available_shapes(node.is_container) {
                                 need_sync |= ui
                                     .selectable_value(&mut node.shape, shape, shape.display_name())
                                     .changed();
