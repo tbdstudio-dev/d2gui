@@ -204,7 +204,7 @@ impl eframe::App for D2WrapApp {
                     }
 
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.heading("D2 Visual Studio (Prototype)");
+                        ui.heading("D2 GUI Editor (Prototype)");
                         ui.weak("Rust + 一點 JavaScript + WebAssembly 驅動的 D2 視覺化架構圖編輯器");
                         ui.add_space(4.0);
                         ui.colored_label(
