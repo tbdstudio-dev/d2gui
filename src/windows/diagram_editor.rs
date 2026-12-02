@@ -163,6 +163,10 @@ impl EditorWindow for DiagramEditorWindow {
                         .width(125.0)
                         .show_ui(ui, |ui| {
                             for &shape in D2Shape::ALL {
+                                // 已經是容器時，不允許切換為 image 形狀
+                                if node.is_container && shape == D2Shape::Image {
+                                    continue;
+                                }
                                 need_sync |= ui
                                     .selectable_value(&mut node.shape, shape, shape.display_name())
                                     .changed();
@@ -171,10 +175,18 @@ impl EditorWindow for DiagramEditorWindow {
                 });
 
                 let mut is_cont = false;
-                state.ir.update_node(&sel_id, |n| is_cont = n.is_container);
-                if ui.checkbox(&mut is_cont, "📦 容器").changed() {
+                let mut is_image = false;
+                state.ir.update_node(&sel_id, |n| {
+                    is_cont = n.is_container;
+                    is_image = n.shape == crate::ir::D2Shape::Image;
+                });
+
+                let resp = ui.add_enabled(!is_image, egui::Checkbox::new(&mut is_cont, "📦 容器"));
+                if resp.changed() {
                     state.ir.set_node_container(&sel_id, is_cont);
                     need_sync = true;
+                } else if is_image {
+                    resp.on_disabled_hover_text("⚠ D2 語法限制：image 形狀不能作為容器");
                 }
 
                 let parent_label = current_parent
