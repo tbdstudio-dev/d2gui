@@ -13,6 +13,7 @@ pub struct PreviewWindow {
     last_rendered_code: String,
     result: Arc<Mutex<RenderResult>>,
     needs_dom_update: Arc<Mutex<bool>>,
+    last_valid_svg: Option<String>,
 }
 
 impl Default for PreviewWindow {
@@ -21,6 +22,7 @@ impl Default for PreviewWindow {
             last_rendered_code: String::new(),
             result: Arc::new(Mutex::new(RenderResult::Idle)),
             needs_dom_update: Arc::new(Mutex::new(false)),
+            last_valid_svg: None,
         }
     }
 }
@@ -183,12 +185,32 @@ impl EditorWindow for PreviewWindow {
                 ui.label("等待渲染...");
             }
             RenderResult::Loading => {
-                #[cfg(target_arch = "wasm32")]
-                sync_svg_overlay_js(None, 0.0, 0.0, 0.0, 0.0, false);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("正在使用官方 D2 引擎渲染...");
-                });
+                if let Some(prev_svg) = &self.last_valid_svg {
+                    // 如果有上一次的舊圖，就讓舊圖繼續留在畫面上（第 6 個參數維持 true）
+                    #[cfg(target_arch = "wasm32")]
+                    sync_svg_overlay_js(
+                        Some(prev_svg),
+                        rect.min.x,
+                        rect.min.y,
+                        rect.width(),
+                        rect.height(),
+                        true,
+                    );
+                } else {
+                    // 只有在剛打開網頁、完全沒有舊圖時，才隱藏 iframe 並顯示轉圈圈
+                    #[cfg(target_arch = "wasm32")]
+                    sync_svg_overlay_js(None, 0.0, 0.0, 0.0, 0.0, false);
+                    ui.centered_and_justified(|ui| {
+                        ui.spinner();
+                    });
+                }
+
+                // #[cfg(target_arch = "wasm32")]
+                // sync_svg_overlay_js(None, 0.0, 0.0, 0.0, 0.0, false);
+                // ui.horizontal(|ui| {
+                //     ui.spinner();
+                //     ui.label("正在使用官方 D2 引擎渲染...");
+                // });
             }
             RenderResult::Error(err) => {
                 #[cfg(target_arch = "wasm32")]
@@ -196,15 +218,16 @@ impl EditorWindow for PreviewWindow {
                 ui.colored_label(egui::Color32::LIGHT_RED, err);
             }
             RenderResult::Success(svg_str) => {
+                self.last_valid_svg = Some(svg_str.clone());
+                let mut flag = self.needs_dom_update.lock().unwrap();
+                let content = if *flag {
+                    *flag = false;
+                    Some(svg_str.as_str())
+                } else {
+                    None
+                };
                 #[cfg(target_arch = "wasm32")]
                 {
-                    let mut flag = self.needs_dom_update.lock().unwrap();
-                    let content = if *flag {
-                        *flag = false;
-                        Some(svg_str.as_str())
-                    } else {
-                        None
-                    };
                     sync_svg_overlay_js(
                         content,
                         rect.min.x,
