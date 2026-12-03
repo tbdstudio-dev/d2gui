@@ -24,7 +24,6 @@ impl NodeToolbox {
         let current_parent = ir.find_parent_id(&sel_id);
 
         ui.horizontal_wrapped(|ui| {
-            // 順手在第一次 update_node 時就把 `is_cont` 與 `is_image` 一起讀出來，省去第二次查表！
             let mut is_cont = false;
             let mut is_image = false;
 
@@ -89,12 +88,6 @@ impl NodeToolbox {
                 res.need_sync = true;
             }
 
-            // // 刪除節點按鈕（直接透過 &mut Option<String> 清空選取狀態！）
-            // if ui.button("🗑 刪除").clicked() {
-            //     ir.remove_node_safe(&sel_id);
-            //     deleted = true;
-            //     need_sync = true;
-            // }
             if ui.button("🗑 刪除").clicked() || KeyboardHandler::is_delete_pressed(ui) {
                 is_confirming = true;
             }
@@ -137,10 +130,6 @@ impl NodeToolbox {
         } else {
             ui.data_mut(|d| d.remove::<bool>(confirm_id));
         }
-        // NodeToolbox {
-        //     need_sync: need_sync,
-        //     deleted: deleted,
-        // }
         res
     }
 }
