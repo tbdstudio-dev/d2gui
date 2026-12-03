@@ -6,6 +6,7 @@ pub struct DiagramEditorWindow {
     selected_edge_id: Option<String>,
     connecting_from: Option<String>,
     zoom: f32,
+    pan_offset: egui::Vec2,
 }
 
 impl Default for DiagramEditorWindow {
@@ -15,6 +16,7 @@ impl Default for DiagramEditorWindow {
             selected_edge_id: None,
             connecting_from: None,
             zoom: 1.0,
+            pan_offset: egui::Vec2::ZERO,
         }
     }
 }
@@ -65,6 +67,7 @@ impl EditorWindow for DiagramEditorWindow {
             crate::components::diagram_canvas::CanvasContext {
                 state,
                 zoom: &mut self.zoom,
+                pan_offset: &mut self.pan_offset, // 👈 3. 把可變借用傳進去
                 selected_node_id: &mut self.selected_node_id,
                 selected_edge_id: &mut self.selected_edge_id,
                 connecting_from: &mut self.connecting_from,
