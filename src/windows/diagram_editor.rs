@@ -84,6 +84,14 @@ impl EditorWindow for DiagramEditorWindow {
             &mut self.selected_node_id,
             &mut need_sync,
         );
+
+        // keyboard 按 Esc 會關閉各種模式
+        if crate::events::keyboard::KeyboardHandler::is_escape_pressed(ui) {
+            self.selected_node_id = None;
+            self.selected_edge_id = None;
+            self.connecting_from = None;
+        }
+
         if need_sync {
             state.sync_d2_code();
         }

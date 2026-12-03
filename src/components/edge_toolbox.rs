@@ -1,5 +1,8 @@
-use crate::ir::{ArrowType, D2Ir}; // 依你實際模組路徑調整，若 parse_hex_color 在其他地方也請一併引入
+use crate::events::keyboard::KeyboardHandler;
+use crate::ir::{ArrowType, D2Ir};
 use eframe::egui;
+
+const CONFIRM_KEY: &str = "edge_toolbox_confirm_delete";
 
 #[derive(Default)]
 pub struct EdgeToolbox {
@@ -10,7 +13,10 @@ pub struct EdgeToolbox {
 impl EdgeToolbox {
     pub fn render_edge_toolbox(ui: &mut egui::Ui, ir: &mut D2Ir, edge_id: String) -> EdgeToolbox {
         let mut res = EdgeToolbox::default();
-        let mut delete_edge = false;
+        let confirm_id = egui::Id::unique(CONFIRM_KEY).with(&edge_id);
+        let mut is_confirming = ui
+            .data_mut(|d| d.get_temp::<bool>(confirm_id))
+            .unwrap_or(false);
 
         ui.separator();
 
@@ -34,8 +40,10 @@ impl EdgeToolbox {
 
                 res.need_sync |= ui.checkbox(&mut edge.animated, "⚡ 流動").changed();
 
-                if ui.button("🗑 刪除連線").clicked() {
-                    delete_edge = true;
+                // 1. 點擊「🗑 刪除連線」按鈕 OR 按下鍵盤 Delete 鍵，都開啟確認框！
+                if ui.button("🗑 刪除連線").clicked() || KeyboardHandler::is_delete_pressed(ui)
+                {
+                    is_confirming = true;
                 }
             });
 
@@ -107,10 +115,44 @@ impl EdgeToolbox {
             });
         }
 
-        if delete_edge {
-            ir.edges.retain(|e| e.id != edge_id);
-            res.need_sync = true;
-            res.deleted = true;
+        // 2. 彈出置中確認視窗（支援 Enter 確認 / Esc 取消）
+        if is_confirming {
+            let mut win_open = true;
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+
+            egui::Window::new("⚠ 確認刪除連線")
+                .id(confirm_id.with("win"))
+                .open(&mut win_open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("確定要刪除連線「{edge_id}」嗎？"));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("🗑 確認刪除").clicked() || enter {
+                            ir.edges.retain(|e| e.id != edge_id);
+                            res.need_sync = true;
+                            res.deleted = true;
+                            is_confirming = false;
+                        }
+                        if ui.button("取消").clicked() || esc {
+                            is_confirming = false;
+                        }
+                    });
+                });
+
+            if !win_open {
+                is_confirming = false;
+            }
+        }
+
+        // 3. 同步或清理臨時確認狀態
+        if is_confirming && !res.deleted {
+            ui.data_mut(|d| d.insert_temp(confirm_id, true));
+        } else {
+            ui.data_mut(|d| d.remove::<bool>(confirm_id));
         }
 
         res
