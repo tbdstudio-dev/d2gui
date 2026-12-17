@@ -1,0 +1,8 @@
+[unstable]
+codegen-backend = true
+
+[target.aarch64-apple-darwin]
+rustflags = ["-Zshare-generics=y"]
+[profile.dev.package."*"]
+codegen-backend = "llvm"
+
