@@ -15,9 +15,13 @@ pub struct WorkspaceUiPlugin;
 
 impl Plugin for WorkspaceUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((crate::windows::toolbar::ToolbarPlugin, D2SourceCodePlugin))
-            .add_systems(Startup, spawn_workspace_ui)
-            .add_systems(Update, crate::windows::d2_svg::sync_d2_svg_on_window_resize);
+        app.add_plugins((
+            crate::windows::toolbar::ToolbarPlugin,
+            D2SourceCodePlugin,
+            crate::windows::d2_svg::svg_img::SvgImgPlugin,
+        ))
+        .add_systems(Startup, spawn_workspace_ui)
+        .add_systems(Update, crate::windows::d2_svg::sync_d2_svg_on_window_resize);
     }
 }
 

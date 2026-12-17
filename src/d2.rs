@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::ime_input::ImeInputBox;
 use crate::windows::d2_source_code::D2SourceCodeTextArea;
+use crate::windows::d2_svg::svg_img::IconFetchChannel;
 use crate::windows::d2_svg::{D2SvgViewportSlot, rebuild_d2_svg_stage};
 
 #[cfg(target_arch = "wasm32")]
@@ -54,6 +55,7 @@ fn poll_d2_svg_result(
     mut commands: Commands,
     mut slot_q: Query<(Entity, &mut D2SvgViewportSlot, &Node)>,
     children_q: Query<&Children>,
+    icon_channel: Res<IconFetchChannel>, // <-- 1. 加上這個參數
 ) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -75,12 +77,19 @@ fn poll_d2_svg_result(
                 &mut slot,
                 slot_node,
                 &children_q,
+                &icon_channel, // <-- 2. 傳入第 6 個參數
                 &new_svg,
             );
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (&mut last_version, &mut commands, &mut slot_q, &children_q);
+        let _ = (
+            &mut last_version,
+            &mut commands,
+            &mut slot_q,
+            &children_q,
+            &icon_channel,
+        );
     }
 }

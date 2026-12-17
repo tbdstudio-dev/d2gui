@@ -1,3 +1,5 @@
+pub mod svg_img;
+
 use bevy::picking::events::PointerDrag;
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -195,9 +197,107 @@ fn d2_dash_svg_to_smil(svg: &str) -> String {
     }
     paths_done.push_str(cur);
 
-    format!(
+    let out = format!(
         r#"<svg xmlns="http://w3.org" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
-    )
+    );
+    expand_d2_arrow_markers(&out)
+}
+
+/// 將 D2 連線上的 marker-end / marker-start 箭頭展開為實體 <polygon> 三角形（解決 vello_svg 不渲染 <marker> 的問題）
+fn expand_d2_arrow_markers(svg: &str) -> String {
+    let mut arrows_svg = String::new();
+
+    for segment in svg.split("<path ") {
+        let Some(end_idx) = segment.find('>') else {
+            continue;
+        };
+        let attrs = &segment[..end_idx];
+
+        let has_end = attrs.contains("marker-end=");
+        let has_start = attrs.contains("marker-start=");
+        if !has_end && !has_start {
+            continue;
+        }
+
+        let Some(d) = extract_attr(attrs, "d") else {
+            continue;
+        };
+        let stroke = extract_attr(attrs, "stroke").unwrap_or("#0A0F25");
+
+        let pts = parse_path_points(d);
+        if pts.len() < 2 {
+            continue;
+        }
+
+        // 終點箭頭（marker-end）：沿著最後一段線的方向在終點畫三角形
+        if has_end {
+            let p_end = pts[pts.len() - 1];
+            let p_prev = pts[pts.len() - 2];
+            let angle_deg = (p_end.y - p_prev.y).atan2(p_end.x - p_prev.x).to_degrees();
+            arrows_svg.push_str(&format!(
+                r#"<polygon points="0,0 -10,-4.5 -10,4.5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
+                p_end.x, p_end.y, angle_deg
+            ));
+        }
+
+        // 起點反向箭頭（marker-start，雙向線 <-> 時會用到）
+        if has_start {
+            let p_start = pts[0];
+            let p_next = pts[1];
+            let angle_deg = (p_start.y - p_next.y)
+                .atan2(p_start.x - p_next.x)
+                .to_degrees();
+            arrows_svg.push_str(&format!(
+                r#"<polygon points="0,0 -10,-4.5 -10,4.5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
+                p_start.x, p_start.y, angle_deg
+            ));
+        }
+    }
+
+    if arrows_svg.is_empty() {
+        return svg.to_string();
+    }
+
+    // 把實體箭頭三角形插入在最內層 </svg> 之前
+    if let Some(pos) = svg.rfind("</svg>") {
+        let mut result = String::with_capacity(svg.len() + arrows_svg.len());
+        result.push_str(&svg[..pos]);
+        result.push_str(&arrows_svg);
+        result.push_str(&svg[pos..]);
+        result
+    } else {
+        svg.to_string()
+    }
+}
+
+fn extract_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(r#"{name}=""#);
+    let start = attrs.find(&key)? + key.len();
+    let end = attrs[start..].find('"')? + start;
+    Some(&attrs[start..end])
+}
+
+/// 從 SVG path 的 d 屬性中提取所有控制點座標 (M / L / C / Q / S)
+fn parse_path_points(d: &str) -> Vec<Vec2> {
+    let cleaned: String = d
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() || c == ',' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let nums: Vec<f32> = cleaned
+        .split_whitespace()
+        .filter_map(|s| s.parse::<f32>().ok())
+        .collect();
+
+    nums.chunks_exact(2)
+        .map(|pair| Vec2::new(pair[0], pair[1]))
+        .collect()
 }
 
 pub fn spawn_d2_svg_window(
@@ -253,30 +353,47 @@ pub fn spawn_d2_svg_window(
 
 /// 反應式系統：監聽 SubWindow 的 ComputedNode 尺寸變化，自動等比例縮放並置中內部 SVG 與文字
 pub fn sync_d2_svg_on_window_resize(
-    win_q: Query<&ComputedNode, (With<D2SvgWindow>, Changed<ComputedNode>)>,
-    mut slot_q: Query<(&D2SvgViewportSlot, &mut Node)>,
+    win_q: Query<&Node, (With<D2SvgWindow>, Changed<Node>)>,
+    mut slot_q: Query<(&D2SvgViewportSlot, &mut Node), Without<D2SvgWindow>>,
     mut vec_q: Query<
         &mut Node,
         (
             With<D2SvgVectorNode>,
+            Without<D2SvgWindow>,
             Without<D2SvgViewportSlot>,
+        ),
+    >,
+    mut text_q: Query<
+        (&D2SvgTextNode, &mut Node, &mut TextFont),
+        (
+            Without<D2SvgWindow>,
+            Without<D2SvgViewportSlot>,
+            Without<D2SvgVectorNode>,
+        ),
+    >,
+    mut icon_q: Query<
+        (&svg_img::D2SvgIconSlot, &mut Node),
+        (
+            Without<D2SvgWindow>,
+            Without<D2SvgViewportSlot>,
+            Without<D2SvgVectorNode>,
             Without<D2SvgTextNode>,
         ),
     >,
-    mut text_q: Query<(&D2SvgTextNode, &mut Node, &mut TextFont), Without<D2SvgViewportSlot>>,
 ) {
-    let Ok(win_computed) = win_q.single() else {
+    let Ok(win_node) = win_q.single() else {
+        return;
+    };
+    let (Val::Px(win_w), Val::Px(win_h)) = (win_node.width, win_node.height) else {
         return;
     };
 
-    let win_logical = win_computed.size() * win_computed.inverse_scale_factor();
-    let vp_w = (win_logical.x - 24.0).max(100.0);
-    let vp_h = (win_logical.y - 76.0).max(100.0);
+    let vp_w = (win_w - 24.0).max(40.0);
+    let vp_h = (win_h - 76.0).max(40.0);
 
     let Ok((slot, mut slot_node)) = slot_q.single_mut() else {
         return;
     };
-
     slot_node.width = Val::Px(vp_w);
     slot_node.height = Val::Px(vp_h);
 
@@ -286,22 +403,30 @@ pub fn sync_d2_svg_on_window_resize(
     let offset_x = (vp_w - scaled_w) * 0.5;
     let offset_y = (vp_h - scaled_h) * 0.5;
 
-    for mut v_node in &mut vec_q {
-        v_node.left = Val::Px(offset_x);
-        v_node.top = Val::Px(offset_y);
-        v_node.width = Val::Px(scaled_w);
-        v_node.height = Val::Px(scaled_h);
+    for mut vec_node in &mut vec_q {
+        vec_node.left = Val::Px(offset_x);
+        vec_node.top = Val::Px(offset_y);
+        vec_node.width = Val::Px(scaled_w);
+        vec_node.height = Val::Px(scaled_h);
     }
 
-    for (item, mut t_node, mut t_font) in &mut text_q {
-        let size = item.orig_font_size * scale;
+    for (t, mut t_node, mut t_font) in &mut text_q {
+        let size = t.orig_font_size * scale;
         let box_w = 120.0 * scale;
-        let cx = offset_x + (item.orig_x - slot.vb_x) * scale;
-        let cy = offset_y + (item.orig_y - slot.vb_y) * scale;
+        let cx = offset_x + (t.orig_x - slot.vb_x) * scale;
+        let cy = offset_y + (t.orig_y - slot.vb_y) * scale;
+        t_font.font_size = FontSize::Px(size);
         t_node.width = Val::Px(box_w);
         t_node.left = Val::Px(cx - box_w * 0.5);
         t_node.top = Val::Px(cy - size * 0.8);
-        t_font.font_size = FontSize::Px(size);
+    }
+
+    // 新增：讓所有外部 Icon 跟著視窗等比例縮放與位移
+    for (icon, mut icon_node) in &mut icon_q {
+        icon_node.left = Val::Px(offset_x + (icon.orig_x - slot.vb_x) * scale);
+        icon_node.top = Val::Px(offset_y + (icon.orig_y - slot.vb_y) * scale);
+        icon_node.width = Val::Px(icon.orig_w * scale);
+        icon_node.height = Val::Px(icon.orig_h * scale);
     }
 }
 
@@ -312,23 +437,25 @@ pub fn rebuild_d2_svg_stage(
     slot: &mut D2SvgViewportSlot,
     slot_node: &Node,
     children_q: &Query<&Children>,
+    icon_channel: &svg_img::IconFetchChannel,
     svg_str: &str,
 ) {
-    // 1. 解析新 SVG，若語法不完整導致解析失敗則保留舊畫面、不 panic
+    // 1. 解析新 SVG（包含 SMIL 動畫與展開實體箭頭），語法不完整時保留舊畫面
     let smil_svg = d2_dash_svg_to_smil(svg_str);
     let Ok(vector) = AnimatedVector::from_svg_str(&smil_svg) else {
         return;
     };
     let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(svg_str);
     let texts = extract_svg_texts(svg_str);
+    let imgs = svg_img::extract_svg_images(svg_str);
 
-    // 2. 更新 viewBox 資訊，讓視窗縮放系統 (sync_d2_svg_on_window_resize) 也能抓到最新比例
+    // 2. 更新 viewBox 資訊
     slot.vb_x = vb_x;
     slot.vb_y = vb_y;
     slot.vb_w = vb_w;
     slot.vb_h = vb_h;
 
-    // 3. 清除舞台內舊的向量與文字子節點
+    // 3. 清除舞台內舊的向量、文字與圖示子節點
     if let Ok(children) = children_q.get(stage_entity) {
         for child in children.iter() {
             commands.entity(child).despawn();
@@ -352,7 +479,7 @@ pub fn rebuild_d2_svg_stage(
 
     let env = VutEnvironment::default();
 
-    // 5. 生成新的 AnimatedVectorView 與文字節點
+    // 5. 生成新的向量底圖、文字節點與非同步遠端圖示佔位槽
     commands.entity(stage_entity).with_children(|stage| {
         let vec_entity = AnimatedVectorView::new(vector)
             .width(scaled_w)
@@ -400,5 +527,17 @@ pub fn rebuild_d2_svg_stage(
                 Pickable::IGNORE,
             ));
         }
+
+        // 抓取並渲染 D2 裡面的 icon: https://...
+        svg_img::spawn_svg_icon_slots(
+            stage,
+            icon_channel,
+            imgs,
+            vb_x,
+            vb_y,
+            offset_x,
+            offset_y,
+            scale,
+        );
     });
 }

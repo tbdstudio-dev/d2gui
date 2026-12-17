@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["webgpu"] }
+bevy = { version = "0.20.1", features = ["webgpu", "png", "jpeg", "webp"] }
 vut = { version = "0.3.0", default-features = false, features = [
     "std",
     "bevy_ui",
@@ -14,6 +14,7 @@ vut = { version = "0.3.0", default-features = false, features = [
 vut-core = "0.3.0"
 wasm-bindgen = "0.2"
 tracing = "0.1"
+ehttp = "0.8.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy = { version = "0.20.1", features = ["dynamic_linking"] }
