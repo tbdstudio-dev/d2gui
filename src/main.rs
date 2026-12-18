@@ -1,6 +1,5 @@
 mod app;
 mod canvas;
-mod d2;
 mod debug;
 mod font;
 mod ime_input;
@@ -28,7 +27,6 @@ fn main() {
         AppPlugin,
         CanvasPlugin,
         WorkspaceUiPlugin,
-        d2::D2Plugin,
     ));
 
     #[cfg(debug_assertions)]

@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::canvas::CanvasBox;
+use crate::canvas::CanvasShape;
 use crate::windows::d2_svg::{D2SvgViewportSlot, D2SvgWindow};
 
 pub struct DebugLogPlugin;
@@ -10,7 +10,7 @@ impl Plugin for DebugLogPlugin {
         app.add_systems(
             Update,
             (
-                log_box_size_changes,
+                log_shape_size_changes,
                 log_viewport_size_changes,
                 log_subwindow_size,
             ),
@@ -18,12 +18,12 @@ impl Plugin for DebugLogPlugin {
     }
 }
 
-fn log_box_size_changes(query: Query<(Entity, &CanvasBox, &Sprite), Changed<Sprite>>) {
-    for (entity, canvas_box, sprite) in &query {
+fn log_shape_size_changes(query: Query<(Entity, &CanvasShape, &Sprite), Changed<Sprite>>) {
+    for (entity, canvas_shape, sprite) in &query {
         if let Some(size) = sprite.custom_size {
             info!(
-                "Box {:?} ({}) -> h = {}, w = {}",
-                entity, canvas_box.label, size.y, size.x
+                "Shape {:?} ({}) -> h = {}, w = {}",
+                entity, canvas_shape.label, size.y, size.x
             );
         }
     }

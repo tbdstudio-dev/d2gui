@@ -1,17 +1,40 @@
+mod d2_tool;
 pub mod svg_img;
-
-use bevy::picking::events::PointerDrag;
+use crate::ui::UiRootEntity;
 use bevy::prelude::*;
 use bevy::text::FontSize;
+use svg_img::{IconFetchChannel, poll_fetched_d2_icons};
 use vut::{
-    AnimatedVector, AnimatedVectorView, BodyText, Column, HasModifier, VutEnvironment, Widget,
+    AnimatedVector, AnimatedVectorView, Column, HasModifier, VutEnvironment, Widget,
     docking::window::SubWindow, vut,
 };
 
 const INITIAL_WIN_W: f32 = 524.0;
 const INITIAL_WIN_H: f32 = 576.0;
-const MIN_WIN_W: f32 = 300.0;
-const MIN_WIN_H: f32 = 320.0;
+
+#[derive(Event)]
+pub struct ToggleD2SvgWindow;
+
+pub struct SvgImgPlugin;
+
+impl Plugin for SvgImgPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<IconFetchChannel>()
+            .add_systems(Startup, init_svg_img_window)
+            .add_plugins((d2_tool::D2Plugin,))
+            .add_systems(Update, poll_fetched_d2_icons)
+            .add_observer(on_toggle_d2_svg_window);
+    }
+}
+
+fn init_svg_img_window(mut commands: Commands, ui_root: Res<UiRootEntity>) {
+    let env = VutEnvironment::default();
+    let drag_boundary = ui_root.0;
+
+    commands.entity(drag_boundary).with_children(|root| {
+        spawn_d2_svg_window(root, &env, drag_boundary);
+    });
+}
 
 #[derive(Component)]
 pub struct D2SvgWindow;
@@ -198,7 +221,7 @@ fn d2_dash_svg_to_smil(svg: &str) -> String {
     paths_done.push_str(cur);
 
     let out = format!(
-        r#"<svg xmlns="http://w3.org" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
     );
     expand_d2_arrow_markers(&out)
 }
@@ -312,8 +335,8 @@ pub fn spawn_d2_svg_window(
         .frosted(true)
         .state_key("win_d2_svg")
         .absolute()
-        .left(Val::Px(310.0))
-        .top(Val::Px(76.0))
+        .right(Val::Px(24.0))
+        .top(Val::Px(500.0))
         .width(Val::Px(INITIAL_WIN_W))
         .height(Val::Px(INITIAL_WIN_H))
         .flex_grow(0.0)
@@ -412,12 +435,12 @@ pub fn sync_d2_svg_on_window_resize(
 
     for (t, mut t_node, mut t_font) in &mut text_q {
         let size = t.orig_font_size * scale;
-        let box_w = 120.0 * scale;
+        let shape_w = 120.0 * scale;
         let cx = offset_x + (t.orig_x - slot.vb_x) * scale;
         let cy = offset_y + (t.orig_y - slot.vb_y) * scale;
         t_font.font_size = FontSize::Px(size);
-        t_node.width = Val::Px(box_w);
-        t_node.left = Val::Px(cx - box_w * 0.5);
+        t_node.width = Val::Px(shape_w);
+        t_node.left = Val::Px(cx - shape_w * 0.5);
         t_node.top = Val::Px(cy - size * 0.8);
     }
 
@@ -501,7 +524,7 @@ pub fn rebuild_d2_svg_stage(
 
         for t in texts {
             let size = t.font_size * scale;
-            let box_w = 120.0 * scale;
+            let shape_w = 120.0 * scale;
             let cx = offset_x + (t.x - vb_x) * scale;
             let cy = offset_y + (t.y - vb_y) * scale;
             stage.spawn((
@@ -519,8 +542,8 @@ pub fn rebuild_d2_svg_stage(
                 TextLayout::justify(Justify::Center),
                 Node {
                     position_type: PositionType::Absolute,
-                    width: Val::Px(box_w),
-                    left: Val::Px(cx - box_w * 0.5),
+                    width: Val::Px(shape_w),
+                    left: Val::Px(cx - shape_w * 0.5),
                     top: Val::Px(cy - size * 0.8),
                     ..default()
                 },
@@ -540,4 +563,20 @@ pub fn rebuild_d2_svg_stage(
             scale,
         );
     });
+}
+
+fn on_toggle_d2_svg_window(
+    _trigger: On<ToggleD2SvgWindow>,
+    mut commands: Commands,
+    win_q: Query<Entity, With<D2SvgWindow>>,
+    ui_root: Res<UiRootEntity>,
+) {
+    if let Ok(win_entity) = win_q.single() {
+        commands.entity(win_entity).despawn();
+    } else {
+        let env = VutEnvironment::default();
+        commands.entity(ui_root.0).with_children(|root| {
+            spawn_d2_svg_window(root, &env, ui_root.0);
+        });
+    }
 }

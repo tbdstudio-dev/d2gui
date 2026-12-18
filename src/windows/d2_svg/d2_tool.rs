@@ -1,9 +1,12 @@
 use bevy::prelude::*;
 
+use super::D2SvgViewportSlot;
+use super::svg_img::IconFetchChannel;
 use crate::ime_input::ImeInputBox;
 use crate::windows::d2_source_code::D2SourceCodeTextArea;
-use crate::windows::d2_svg::svg_img::IconFetchChannel;
-use crate::windows::d2_svg::{D2SvgViewportSlot, rebuild_d2_svg_stage};
+
+#[cfg(target_arch = "wasm32")]
+use crate::windows::d2_svg::rebuild_d2_svg_stage;
 
 #[cfg(target_arch = "wasm32")]
 mod d2_bridge {

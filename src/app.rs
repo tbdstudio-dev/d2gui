@@ -12,7 +12,7 @@ impl Plugin for AppPlugin {
     }
 }
 
-fn setup_core(mut commands: Commands, mut theme_select: MessageWriter<SelectThemeId>) {
+pub fn setup_core(mut commands: Commands, mut theme_select: MessageWriter<SelectThemeId>) {
     theme_select.write(SelectThemeId(String::from("frosted_dark")));
     commands.insert_resource(ClearColor(Color::srgb(0.11, 0.12, 0.14)));
 

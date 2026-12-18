@@ -36,15 +36,6 @@ impl Default for IconFetchChannel {
     }
 }
 
-pub struct SvgImgPlugin;
-
-impl Plugin for SvgImgPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<IconFetchChannel>()
-            .add_systems(Update, poll_fetched_d2_icons);
-    }
-}
-
 #[derive(Clone)]
 pub struct SvgImageItem {
     pub x: f32,
@@ -168,7 +159,7 @@ fn bytes_contain_svg_tag(bytes: &[u8]) -> bool {
     false
 }
 
-fn poll_fetched_d2_icons(
+pub(super) fn poll_fetched_d2_icons(
     channel: Res<IconFetchChannel>,
     mut commands: Commands,
     slot_q: Query<Entity, With<D2SvgIconSlot>>,
