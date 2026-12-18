@@ -1,6 +1,10 @@
 pub mod arrow;
+pub mod direction;
+pub mod vars;
 
 pub use arrow::{ArrowNode, CanvasArrow};
+pub use direction::{CanvasDirection, D2Direction};
+pub use vars::{CanvasVars, D2LayoutEngine};
 
 use arrow::{
     ArrowHeadAssets, setup_arrow_assets, spawn_canvas_arrow, update_and_draw_canvas_arrows,
@@ -59,7 +63,7 @@ impl Plugin for CanvasPlugin {
     }
 }
 
-fn spawn_initial_shapes(mut commands: Commands) {
+pub fn spawn_initial_shapes(mut commands: Commands) {
     spawn_draggable_shape(
         &mut commands,
         Vec2::new(-140.0, 20.0),

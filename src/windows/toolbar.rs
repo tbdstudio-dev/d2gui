@@ -1,3 +1,7 @@
+pub mod direction;
+pub mod tooltip;
+pub mod vars;
+
 use bevy::picking::events::{PointerClick, PointerOut, PointerOver};
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -10,34 +14,18 @@ use crate::windows::{
     add_shape_modal::{AddShapeDraft, scroll_add_shape_select},
     spawn_add_shape_modal,
 };
+use direction::{ToolbarDirectionMenu, init_toolbar_direction_dropdown, spawn_direction_control};
+use tooltip::{
+    GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
+    update_global_tooltip,
+};
+use vars::spawn_vars_controls;
 
 #[derive(Component)]
 pub struct ToolbarWindow;
 
 #[derive(Component)]
 pub struct ConnectToolBtn;
-
-#[derive(Component)]
-pub struct ToolbarDropdownBtn;
-
-#[derive(Component)]
-pub struct ToolbarDropdownLabel;
-
-#[derive(Component)]
-pub struct ToolbarFakeDropdownMenu;
-
-#[derive(Component)]
-pub struct ToolButtonTooltip {
-    pub text: &'static str,
-    pub hovered: bool,
-    pub timer: f32,
-}
-
-#[derive(Component)]
-pub struct GlobalTooltipBubble;
-
-#[derive(Component)]
-pub struct GlobalTooltipText;
 
 #[derive(Event)]
 pub struct ToggleToolbarWindow;
@@ -52,7 +40,7 @@ impl Plugin for ToolbarPlugin {
                 (
                     init_toolbar_window,
                     init_global_tooltip,
-                    init_toolbar_fake_dropdown,
+                    init_toolbar_direction_dropdown,
                 ),
             )
             .add_systems(
@@ -76,120 +64,6 @@ fn init_toolbar_window(mut commands: Commands, ui_root: Res<UiRootEntity>) {
     });
 }
 
-fn init_global_tooltip(mut commands: Commands, ui_root: Res<UiRootEntity>) {
-    commands.entity(ui_root.0).with_children(|root| {
-        root.spawn((
-            GlobalTooltipBubble,
-            Visibility::Hidden,
-            ZIndex(500),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-            BackgroundColor(Color::srgb(0.08, 0.09, 0.11)),
-            Pickable::IGNORE,
-        ))
-        .with_children(|tip| {
-            tip.spawn((
-                GlobalTooltipText,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(12.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.92, 0.94, 0.98)),
-                Pickable::IGNORE,
-            ));
-        });
-    });
-}
-
-fn init_toolbar_fake_dropdown(mut commands: Commands, ui_root: Res<UiRootEntity>) {
-    let items = vec!["a", "b", "c"];
-
-    commands.entity(ui_root.0).with_children(|root| {
-        root.spawn((
-            ToolbarFakeDropdownMenu,
-            Visibility::Hidden,
-            ZIndex(450),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                min_width: Val::Px(120.0),
-                padding: UiRect::all(Val::Px(4.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(6.0)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
-            BackgroundColor(Color::srgb(0.11, 0.13, 0.16)),
-        ))
-        .with_children(|menu| {
-            for label in items {
-                menu.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                ))
-                .with_children(|item| {
-                    item.spawn((
-                        Text::new(label),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(Color::WHITE),
-                        Pickable::IGNORE,
-                    ));
-                })
-                .observe(
-
-                    |mut over: On<PointerOver>, mut bg_q: Query<&mut BackgroundColor>| {
-                        if let Ok(mut bg) = bg_q.get_mut(over.entity) {
-                            bg.0 = Color::srgba(1.0, 1.0, 1.0, 0.10);
-                        }
-                        over.propagate(false);
-                    },
-                )
-                .observe(
-
-                    |mut out: On<PointerOut>, mut bg_q: Query<&mut BackgroundColor>| {
-                        if let Ok(mut bg) = bg_q.get_mut(out.entity) {
-                            bg.0 = Color::NONE;
-                        }
-                        out.propagate(false);
-                    },
-                )
-                .observe(
-                    move |mut click: On<PointerClick>,
-                          mut menu_q: Query<&mut Visibility, With<ToolbarFakeDropdownMenu>>,
-                          mut label_q: Query<&mut Text, With<ToolbarDropdownLabel>>| {
-                        click.propagate(false);
-                        if let Ok(mut text) = label_q.single_mut() {
-                            text.0 = label.to_string();
-                        }
-                        if let Ok(mut vis) = menu_q.single_mut() {
-                            *vis = Visibility::Hidden;
-                        }
-                    },
-                );
-            }
-        });
-    });
-}
 pub fn spawn_toolbar_window(
     root: &mut ChildSpawnerCommands,
     env: &VutEnvironment,
@@ -201,7 +75,7 @@ pub fn spawn_toolbar_window(
         .absolute()
         .left(Val::Px(24.0))
         .top(Val::Px(76.0))
-        .width(Val::Px(400.0))
+        .width(Val::Px(540.0))
         .height(Val::Px(92.0))
         .flex_grow(0.0)
         .spawn(root, env);
@@ -224,9 +98,13 @@ pub fn spawn_toolbar_window(
             .with_children(|row| {
                 spawn_icon_tool_button(row, "+", "Add Shape").observe(on_add_shape_click);
 
-                spawn_icon_tool_button(row, "↗", "Connect Shapes (Click two shapes)")
-                    .insert(ConnectToolBtn)
-                    .observe(on_connect_tool_click);
+                spawn_icon_tool_button(
+                    row,
+                    "↗",
+                    "Connect Shapes (Click in sequence, Esc / Right-Click to finish)",
+                )
+                .insert(ConnectToolBtn)
+                .observe(on_connect_tool_click);
 
                 spawn_icon_tool_button(row, "×", "Delete (Coming soon)").observe(
                     |mut click: On<PointerClick>| {
@@ -235,14 +113,24 @@ pub fn spawn_toolbar_window(
                     },
                 );
 
-                spawn_dropdown_tool_button(row, "a", "Select Option")
-                    .insert(ToolbarDropdownBtn)
-                    .observe(on_toggle_fake_dropdown);
+                // 分隔線
+                row.spawn((
+                    Node {
+                        width: Val::Px(1.0),
+                        height: Val::Px(22.0),
+                        margin: UiRect::horizontal(Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
+                ));
+
+                spawn_direction_control(row);
+                spawn_vars_controls(row);
             });
         });
 }
 
-fn spawn_icon_tool_button<'a>(
+pub(super) fn spawn_icon_tool_button<'a>(
     parent: &'a mut ChildSpawnerCommands,
     icon_symbol: &str,
     tooltip_text: &'static str,
@@ -283,7 +171,7 @@ fn spawn_icon_tool_button<'a>(
     cmd
 }
 
-fn spawn_dropdown_tool_button<'a>(
+pub(super) fn spawn_text_tool_button<'a>(
     parent: &'a mut ChildSpawnerCommands,
     initial_label: &str,
     tooltip_text: &'static str,
@@ -295,7 +183,48 @@ fn spawn_dropdown_tool_button<'a>(
             timer: 0.0,
         },
         Node {
-            min_width: Val::Px(76.0),
+            height: Val::Px(36.0),
+            padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(6.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+        BackgroundColor(Color::srgb(0.16, 0.18, 0.22)),
+    ));
+
+    cmd.with_children(|btn| {
+        btn.spawn((
+            Text::new(initial_label),
+            TextFont {
+                font_size: FontSize::Px(13.0),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            Pickable::IGNORE,
+        ));
+    })
+    .observe(on_tool_btn_hover)
+    .observe(on_tool_btn_unhover);
+
+    cmd
+}
+
+pub(super) fn spawn_dropdown_tool_button<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    initial_label: &str,
+    tooltip_text: &'static str,
+) -> EntityCommands<'a> {
+    let mut cmd = parent.spawn((
+        ToolButtonTooltip {
+            text: tooltip_text,
+            hovered: false,
+            timer: 0.0,
+        },
+        Node {
+            min_width: Val::Px(78.0),
             height: Val::Px(36.0),
             padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
             border: UiRect::all(Val::Px(1.0)),
@@ -312,7 +241,7 @@ fn spawn_dropdown_tool_button<'a>(
 
     cmd.with_children(|btn| {
         btn.spawn((
-            ToolbarDropdownLabel,
+            direction::ToolbarDirectionLabel,
             Text::new(initial_label),
             TextFont {
                 font_size: FontSize::Px(13.5),
@@ -342,18 +271,14 @@ fn on_connect_tool_click(
     mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
 ) {
     click.propagate(false);
-    if let Ok(mut vis) = tip_q.single_mut() {
-        *vis = Visibility::Hidden;
-    }
+    hide_global_tooltip(&mut tip_q);
 
-    // 點擊 ↗ 按鈕可在「連線模式」與「一般拖曳模式」之間切換
     *mode = match *mode {
         CanvasToolMode::ConnectArrow(_) => CanvasToolMode::SelectAndDrag,
         CanvasToolMode::SelectAndDrag => CanvasToolMode::ConnectArrow(Vec::new()),
     };
 }
 
-/// 根據 CanvasToolMode 自動同步 ↗ 按鈕的高亮外觀
 fn sync_connect_tool_btn_visual(
     mode: Res<CanvasToolMode>,
     mut btn_q: Query<
@@ -423,72 +348,7 @@ fn on_tool_btn_unhover(
             *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22));
         }
     }
-    if let Ok(mut vis) = tip_q.single_mut() {
-        *vis = Visibility::Hidden;
-    }
-}
-
-fn update_global_tooltip(
-    time: Res<Time>,
-    mut btn_q: Query<(&mut ToolButtonTooltip, &UiGlobalTransform, &ComputedNode)>,
-    mut tip_q: Query<(&mut Visibility, &mut Node), With<GlobalTooltipBubble>>,
-    mut text_q: Query<&mut Text, With<GlobalTooltipText>>,
-) {
-    const DELAY: f32 = 0.4;
-
-    for (mut tooltip, transform, computed) in &mut btn_q {
-        if !tooltip.hovered {
-            continue;
-        }
-        tooltip.timer += time.delta_secs();
-        if tooltip.timer >= DELAY {
-            if let Ok((mut vis, mut node)) = tip_q.single_mut() {
-                let inv_scale = computed.inverse_scale_factor();
-                let center = transform.translation * inv_scale;
-                let half_size = computed.size() * inv_scale * 0.5;
-
-                node.left = Val::Px((center.x - half_size.x - 14.0).max(0.0));
-                node.top = Val::Px(center.y + half_size.y - 14.0 + 6.0);
-                *vis = Visibility::Inherited;
-            }
-            if let Ok(mut text) = text_q.single_mut() {
-                if text.0 != tooltip.text {
-                    text.0 = tooltip.text.to_string();
-                }
-            }
-        }
-    }
-}
-
-fn on_toggle_fake_dropdown(
-    mut click: On<PointerClick>,
-    btn_q: Query<(&UiGlobalTransform, &ComputedNode), With<ToolbarDropdownBtn>>,
-    mut menu_q: Query<(&mut Visibility, &mut Node), With<ToolbarFakeDropdownMenu>>,
-    mut tip_q: Query<
-        &mut Visibility,
-        (With<GlobalTooltipBubble>, Without<ToolbarFakeDropdownMenu>),
-    >,
-) {
-    click.propagate(false);
-    if let Ok(mut tip_vis) = tip_q.single_mut() {
-        *tip_vis = Visibility::Hidden;
-    }
-
-    if let (Ok((transform, computed)), Ok((mut vis, mut node))) =
-        (btn_q.single(), menu_q.single_mut())
-    {
-        if *vis == Visibility::Hidden {
-            let inv_scale = computed.inverse_scale_factor();
-            let center = transform.translation * inv_scale;
-            let half_size = computed.size() * inv_scale * 0.5;
-
-            node.left = Val::Px((center.x - half_size.x - 14.0).max(0.0));
-            node.top = Val::Px(center.y + half_size.y - 14.0 + 6.0);
-            *vis = Visibility::Inherited;
-        } else {
-            *vis = Visibility::Hidden;
-        }
-    }
+    hide_global_tooltip(&mut tip_q);
 }
 
 fn on_add_shape_click(
@@ -503,9 +363,7 @@ fn on_add_shape_click(
 ) {
     click.propagate(false);
     *mode = CanvasToolMode::SelectAndDrag;
-    if let Ok(mut vis) = tip_q.single_mut() {
-        *vis = Visibility::Hidden;
-    }
+    hide_global_tooltip(&mut tip_q);
     if !existing_modal.is_empty() {
         return;
     }
@@ -519,11 +377,8 @@ fn on_toggle_toolbar_window(
     mut commands: Commands,
     win_q: Query<Entity, With<ToolbarWindow>>,
     ui_root: Res<UiRootEntity>,
-    mut tip_q: Query<
-        &mut Visibility,
-        (With<GlobalTooltipBubble>, Without<ToolbarFakeDropdownMenu>),
-    >,
-    mut menu_q: Query<&mut Visibility, With<ToolbarFakeDropdownMenu>>,
+    mut tip_q: Query<&mut Visibility, (With<GlobalTooltipBubble>, Without<ToolbarDirectionMenu>)>,
+    mut menu_q: Query<&mut Visibility, With<ToolbarDirectionMenu>>,
 ) {
     if let Ok(mut vis) = tip_q.single_mut() {
         *vis = Visibility::Hidden;

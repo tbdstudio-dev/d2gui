@@ -1,42 +1,69 @@
-mod graph_to_code;
+pub mod graph_to_code;
 
-use crate::canvas::CanvasShape;
+use bevy::input::keyboard::Key;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::picking::events::{PointerClick, PointerDrag, PointerOut, PointerOver};
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
+
+use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, spawn_initial_shapes};
 use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
 use crate::ui::UiRootEntity;
-use bevy::prelude::*;
-use graph_to_code::{on_canvas_arrow_added, on_canvas_shape_added};
-
-use vut::{Column, HasModifier, VutEnvironment, Widget, docking::window::SubWindow, vut};
-
-const INITIAL_WIN_W: f32 = 540.0;
-const INITIAL_WIN_H: f32 = 580.0;
-const MIN_TEXTAREA_SIZE: f32 = 500.0;
+use graph_to_code::{
+    build_d2_source_string, on_canvas_arrow_added, on_canvas_direction_inserted,
+    on_canvas_shape_added, on_canvas_vars_inserted,
+};
 
 #[derive(Component)]
-pub struct D2SourceCodeWindow;
+pub struct D2SourceWindow;
+
+#[derive(Component, Default)]
+pub struct D2SourceScrollViewport {
+    pub hovered: bool,
+}
 
 #[derive(Component)]
 pub struct D2SourceCodeTextArea;
 
-/// 保存最新的 D2 程式碼，確保視窗關閉後再開啟資料不會遺失
+#[derive(Component)]
+pub struct D2SourceScrollTrack;
+
+#[derive(Component)]
+pub struct D2SourceScrollThumb;
+
+#[derive(Event)]
+pub struct ToggleD2SourceWindow;
+
 #[derive(Resource, Default)]
 pub struct D2SourceState {
     pub code: String,
 }
-
-/// 供外部（如 Top Bar）觸發視窗顯示/隱藏的事件
-#[derive(Event)]
-pub struct ToggleD2SourceWindow;
 
 pub struct D2SourceCodePlugin;
 
 impl Plugin for D2SourceCodePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<D2SourceState>()
-            .add_systems(Startup, init_d2_source_code_window)
-            .add_systems(Update, (handle_textarea_enter_key, sync_textarea_to_state))
+            .add_systems(
+                Startup,
+                init_d2_source_code_window.after(spawn_initial_shapes),
+            )
+            .add_systems(
+                Update,
+                (
+                    handle_textarea_enter_key,
+                    sync_textarea_to_state,
+                    scroll_d2_source_viewport,
+                    auto_scroll_on_focus_or_edit,
+                    update_d2_source_scrollbar,
+                )
+                    .chain(),
+            )
             .add_observer(on_canvas_shape_added)
             .add_observer(on_canvas_arrow_added)
+            .add_observer(on_canvas_direction_inserted)
+            .add_observer(on_canvas_vars_inserted)
             .add_observer(on_toggle_d2_source_window);
     }
 }
@@ -44,128 +71,382 @@ impl Plugin for D2SourceCodePlugin {
 fn init_d2_source_code_window(
     mut commands: Commands,
     ui_root: Res<UiRootEntity>,
-    all_shapes: Query<&CanvasShape>,
     mut state: ResMut<D2SourceState>,
+    all_dirs: Query<&CanvasDirection>,
+    all_vars: Query<&CanvasVars>,
+    all_shapes: Query<&CanvasShape>,
+    all_arrows: Query<&CanvasArrow>,
 ) {
-    let initial_code = if all_shapes.is_empty() {
-        String::from("範例")
-    } else {
-        all_shapes
-            .iter()
-            .map(|b| b.to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    state.code = initial_code.clone();
-    spawn_d2_source_window(&mut commands, ui_root.0, initial_code);
-}
-
-/// 抽取成獨立函式，讓 Startup 與「重新開啟」共用
-fn spawn_d2_source_window(commands: &mut Commands, drag_boundary: Entity, initial_code: String) {
     let env = VutEnvironment::default();
+    let drag_boundary = ui_root.0;
+
+    let initial_code = build_d2_source_string(&all_dirs, &all_vars, &all_shapes, &all_arrows);
+    if !initial_code.is_empty() {
+        state.code = initial_code;
+    } else if state.code.is_empty() {
+        state.code = "範例".to_string();
+    }
+
+    let code_snapshot = state.code.clone();
 
     commands.entity(drag_boundary).with_children(|root| {
-        let win_entity = SubWindow::new("D2 Source Code", drag_boundary)
-            .frosted(true)
-            .state_key("win_d2_source_code")
-            .absolute()
-            .right(Val::Px(24.0))
-            .top(Val::Px(76.0))
-            .width(Val::Px(INITIAL_WIN_W))
-            .height(Val::Px(INITIAL_WIN_H))
-            .flex_grow(0.0)
-            .children((vut! {
-                Column { pad_rem: 0.75, gap_rem: 0.5 }
-            },))
-            .spawn(root, &env);
-
-        root.commands()
-            .entity(win_entity)
-            .insert((ZIndex(15), D2SourceCodeWindow))
-            .with_children(|win| {
-                win.spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(12.0),
-                    top: Val::Px(46.0),
-                    right: Val::Px(12.0),
-                    bottom: Val::Px(12.0),
-                    ..default()
-                })
-                .with_children(|parent| {
-                    let shape_entity = spawn_ime_input(parent, initial_code);
-                    parent.commands().entity(shape_entity).insert((
-                        D2SourceCodeTextArea,
-                        ZIndex(5),
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Percent(100.0),
-                            min_width: Val::Px(MIN_TEXTAREA_SIZE),
-                            min_height: Val::Px(MIN_TEXTAREA_SIZE),
-                            padding: UiRect::all(Val::Px(12.0)),
-                            border: UiRect::all(Val::Px(2.0)),
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::FlexStart,
-                            overflow: Overflow::scroll_y(),
-                            ..default()
-                        },
-                    ));
-                });
-            });
+        spawn_d2_source_window(root, &env, drag_boundary, &code_snapshot);
     });
 }
 
-/// 當使用者在輸入框打字時，即時備份進 D2SourceState
+pub fn spawn_d2_source_window(
+    root: &mut ChildSpawnerCommands,
+    env: &VutEnvironment,
+    drag_boundary: Entity,
+    initial_code: &str,
+) {
+    let entity = SubWindow::new("D2 Source Code", drag_boundary)
+        .frosted(true)
+        .state_key("win_d2_source")
+        .absolute()
+        .left(Val::Px(24.0))
+        .top(Val::Px(190.0))
+        .width(Val::Px(500.0))
+        .height(Val::Px(500.0))
+        .min_width(Val::Px(500.0))
+        .min_height(Val::Px(500.0))
+        .flex_grow(0.0)
+        .spawn(root, env);
+
+    root.commands()
+        .entity(entity)
+        .insert((ZIndex(10), D2SourceWindow))
+        .with_children(|win| {
+            win.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(10.0),
+                right: Val::Px(10.0),
+                top: Val::Px(42.0),
+                bottom: Val::Px(10.0),
+                flex_direction: FlexDirection::Row,
+                ..default()
+            })
+            .with_children(|body| {
+                // 外層捲動 Viewport（用 PointerOver / PointerOut 追蹤滑鼠懸停）
+                body.spawn((
+                    D2SourceScrollViewport::default(),
+                    ScrollPosition::default(),
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        padding: UiRect::right(Val::Px(16.0)),
+                        flex_direction: FlexDirection::Column,
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                ))
+                .observe(
+                    |_over: On<PointerOver>, mut vp_q: Query<&mut D2SourceScrollViewport>| {
+                        if let Ok(mut vp) = vp_q.single_mut() {
+                            vp.hovered = true;
+                        }
+                    },
+                )
+                .observe(
+                    |_out: On<PointerOut>, mut vp_q: Query<&mut D2SourceScrollViewport>| {
+                        if let Ok(mut vp) = vp_q.single_mut() {
+                            vp.hovered = false;
+                        }
+                    },
+                )
+                .with_children(|viewport| {
+                    let textarea_entity = spawn_ime_input(viewport, initial_code);
+                    viewport
+                        .commands()
+                        .entity(textarea_entity)
+                        .insert(D2SourceCodeTextArea)
+                        .entry::<Node>()
+                        .and_modify(|mut node| {
+                            node.width = Val::Percent(100.0);
+                            node.height = Val::Auto;
+                            node.min_height = Val::Px(440.0);
+                            node.flex_shrink = 0.0; // 關鍵：禁止被父容器壓縮，讓內容真正向下撐開
+                            node.align_items = AlignItems::FlexStart;
+                        });
+                });
+
+                // 右側 Scrollbar 軌道與滑塊（用 PointerClick 與 PointerDrag 處理互動）
+                body.spawn((
+                    D2SourceScrollTrack,
+                    Visibility::Hidden,
+                    ZIndex(30),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(2.0),
+                        top: Val::Px(4.0),
+                        bottom: Val::Px(4.0),
+                        width: Val::Px(10.0),
+                        border_radius: BorderRadius::all(Val::Px(5.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+                ))
+                .observe(on_scroll_track_click)
+                .with_children(|track| {
+                    track
+                        .spawn((
+                            D2SourceScrollThumb,
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(0.0),
+                                top: Val::Px(0.0),
+                                width: Val::Percent(100.0),
+                                height: Val::Px(40.0),
+                                border_radius: BorderRadius::all(Val::Px(5.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.45)),
+                        ))
+                        .observe(on_scroll_thumb_drag);
+                });
+            });
+        });
+}
+
+fn handle_textarea_enter_key(
+    keys: Res<ButtonInput<Key>>,
+    mut area_q: Query<&mut ImeInputBox, With<D2SourceCodeTextArea>>,
+    mut text_q: Query<&mut Text, With<ImeInputText>>,
+) {
+    if !keys.just_pressed(Key::Enter) {
+        return;
+    }
+
+    for mut input in &mut area_q {
+        if !input.focused {
+            continue;
+        }
+        input.value.push('\n');
+        input.blink_timer = 0.0;
+        input.just_focused = true;
+        if let Ok(mut text) = text_q.get_mut(input.text_entity) {
+            text.0 = input.value.clone();
+        }
+    }
+}
+
 fn sync_textarea_to_state(
     area_q: Query<&ImeInputBox, (With<D2SourceCodeTextArea>, Changed<ImeInputBox>)>,
     mut state: ResMut<D2SourceState>,
 ) {
-    if let Ok(input) = area_q.single() {
+    for input in &area_q {
         if state.code != input.value {
             state.code = input.value.clone();
         }
     }
 }
 
-/// 收到切換事件時：開著就銷毀，關著就用保存的程式碼重建
+/// 滑鼠滾輪上下捲動 Viewport（懸停在視窗內或 TextArea 處於 focused 時生效）
+fn scroll_d2_source_viewport(
+    mut wheel_evr: MessageReader<MouseWheel>,
+    area_q: Query<&ImeInputBox, With<D2SourceCodeTextArea>>,
+    mut viewport_q: Query<(&D2SourceScrollViewport, &mut ScrollPosition, &ComputedNode)>,
+) {
+    let mut delta_y = 0.0;
+    for ev in wheel_evr.read() {
+        let dy = match ev.unit {
+            MouseScrollUnit::Line => ev.y * 28.0,
+            MouseScrollUnit::Pixel => ev.y,
+        };
+        delta_y -= dy;
+    }
+
+    if delta_y == 0.0 {
+        return;
+    }
+
+    let Ok((vp, mut scroll_pos, computed)) = viewport_q.single_mut() else {
+        return;
+    };
+    let is_focused = area_q.single().map(|i| i.focused).unwrap_or(false);
+
+    if vp.hovered || is_focused {
+        let inv_scale = computed.inverse_scale_factor();
+        let max_scroll = ((computed.content_size().y - computed.size().y) * inv_scale).max(0.0);
+        scroll_pos.y = (scroll_pos.y + delta_y).clamp(0.0, max_scroll);
+    }
+}
+
+/// 直接拖曳右側 Scrollbar 滑塊時捲動內容（並阻止事件冒泡避免拖動外層 SubWindow）
+fn on_scroll_thumb_drag(
+    mut drag: On<PointerDrag>,
+    mut viewport_q: Query<(&mut ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
+    track_q: Query<&ComputedNode, With<D2SourceScrollTrack>>,
+    thumb_q: Query<&ComputedNode, With<D2SourceScrollThumb>>,
+) {
+    drag.propagate(false);
+    let (Ok((mut scroll_pos, viewport_node)), Ok(track_node), Ok(thumb_node)) =
+        (viewport_q.single_mut(), track_q.single(), thumb_q.single())
+    else {
+        return;
+    };
+
+    let inv_scale = viewport_node.inverse_scale_factor();
+    let view_h = viewport_node.size().y * inv_scale;
+    let content_h = viewport_node.content_size().y * inv_scale;
+    let max_scroll = (content_h - view_h).max(0.0);
+    if 0.0 >= max_scroll {
+        return;
+    }
+
+    let track_h = track_node.size().y * inv_scale;
+    let thumb_h = thumb_node.size().y * inv_scale;
+    let max_thumb_travel = (track_h - thumb_h).max(1.0);
+
+    let scroll_delta = (drag.delta.y / max_thumb_travel) * max_scroll;
+    scroll_pos.y = (scroll_pos.y + scroll_delta).clamp(0.0, max_scroll);
+}
+
+/// 點擊右側 Scrollbar 軌道時快速跳轉到對應位置
+fn on_scroll_track_click(
+    mut click: On<PointerClick>,
+    window_q: Query<&Window, With<PrimaryWindow>>,
+    mut viewport_q: Query<(&mut ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
+    track_q: Query<(&UiGlobalTransform, &ComputedNode), With<D2SourceScrollTrack>>,
+) {
+    click.propagate(false);
+    let (Ok(window), Ok((mut scroll_pos, viewport_node)), Ok((track_tf, track_node))) =
+        (window_q.single(), viewport_q.single_mut(), track_q.single())
+    else {
+        return;
+    };
+
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+
+    let inv_scale = viewport_node.inverse_scale_factor();
+    let view_h = viewport_node.size().y * inv_scale;
+    let content_h = viewport_node.content_size().y * inv_scale;
+    let max_scroll = (content_h - view_h).max(0.0);
+    if 0.0 >= max_scroll {
+        return;
+    }
+
+    let track_center_y = track_tf.translation.y * inv_scale - 14.0;
+    let track_h = (track_node.size().y * inv_scale).max(1.0);
+    let track_top = track_center_y - track_h * 0.5;
+    let ratio = ((cursor.y - track_top) / track_h).clamp(0.0, 1.0);
+
+    scroll_pos.y = ratio * max_scroll;
+}
+
+/// 只有當「文字內容」或「游標所在位置」真正改變時才自動跟隨捲動（延後 1 幀等 UI 排版更新完成）
+fn auto_scroll_on_focus_or_edit(
+    mut last_before_cursor: Local<String>,
+    mut pending_scroll: Local<bool>,
+    area_q: Query<&ImeInputBox, With<D2SourceCodeTextArea>>,
+    mut viewport_q: Query<(&mut ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
+    text_q: Query<&Text, With<ImeInputText>>,
+) {
+    let Ok(input) = area_q.single() else {
+        return;
+    };
+    if !input.focused {
+        *pending_scroll = false;
+        return;
+    }
+
+    let before_cursor = text_q
+        .get(input.text_entity)
+        .map(|t| t.0.as_str())
+        .unwrap_or(input.value.as_str());
+
+    if *last_before_cursor != before_cursor {
+        *last_before_cursor = before_cursor.to_string();
+        // 先標記需要捲動，等下一幀 ComputedNode 更新出最新行高後再捲動
+        *pending_scroll = true;
+        return;
+    }
+
+    if !*pending_scroll {
+        return;
+    }
+    *pending_scroll = false;
+
+    let Ok((mut scroll_pos, computed)) = viewport_q.single_mut() else {
+        return;
+    };
+
+    let inv_scale = computed.inverse_scale_factor();
+    let view_h = computed.size().y * inv_scale;
+    let content_h = computed.content_size().y * inv_scale;
+    let max_scroll = (content_h - view_h).max(0.0);
+
+    if 0.0 >= max_scroll {
+        scroll_pos.y = 0.0;
+        return;
+    }
+
+    let total_lines = input.value.split('\n').count().max(1) as f32;
+    let line_height = (content_h / total_lines).max(18.0);
+    let cursor_line = (before_cursor.matches('\n').count() + 1) as f32;
+
+    let cursor_bottom_y = cursor_line * line_height;
+    let cursor_top_y = (cursor_line - 1.0) * line_height;
+    let padding = 28.0;
+
+    if cursor_bottom_y > scroll_pos.y + view_h - padding {
+        scroll_pos.y = (cursor_bottom_y - view_h + padding).clamp(0.0, max_scroll);
+    } else if scroll_pos.y + padding > cursor_top_y {
+        scroll_pos.y = (cursor_top_y - padding).max(0.0);
+    }
+}
+
+/// 同步右側 Scrollbar 滑塊高度與位置
+fn update_d2_source_scrollbar(
+    viewport_q: Query<(&ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
+    mut track_q: Query<(&mut Visibility, &ComputedNode), With<D2SourceScrollTrack>>,
+    mut thumb_q: Query<&mut Node, With<D2SourceScrollThumb>>,
+) {
+    let (Ok((scroll_pos, viewport_node)), Ok((mut track_vis, track_node)), Ok(mut thumb_node)) = (
+        viewport_q.single(),
+        track_q.single_mut(),
+        thumb_q.single_mut(),
+    ) else {
+        return;
+    };
+
+    let inv_scale = viewport_node.inverse_scale_factor();
+    let view_h = viewport_node.size().y * inv_scale;
+    let content_h = viewport_node.content_size().y * inv_scale;
+    let max_scroll = content_h - view_h;
+
+    if 1.0 >= max_scroll || 0.0 >= content_h {
+        *track_vis = Visibility::Hidden;
+        return;
+    }
+
+    *track_vis = Visibility::Inherited;
+    let track_h = (track_node.size().y * inv_scale).max(view_h - 8.0);
+    let thumb_h = ((view_h / content_h) * track_h).clamp(24.0, track_h);
+    let ratio = (scroll_pos.y / max_scroll).clamp(0.0, 1.0);
+    let max_thumb_top = (track_h - thumb_h).max(0.0);
+
+    thumb_node.height = Val::Px(thumb_h);
+    thumb_node.top = Val::Px(ratio * max_thumb_top);
+}
+
 fn on_toggle_d2_source_window(
     _trigger: On<ToggleD2SourceWindow>,
     mut commands: Commands,
-    win_q: Query<Entity, With<D2SourceCodeWindow>>,
+    win_q: Query<Entity, With<D2SourceWindow>>,
     ui_root: Res<UiRootEntity>,
     state: Res<D2SourceState>,
 ) {
     if let Ok(win_entity) = win_q.single() {
         commands.entity(win_entity).despawn();
     } else {
-        spawn_d2_source_window(&mut commands, ui_root.0, state.code.clone());
-    }
-}
-
-/// 支援多行 TextArea 按下 Enter 換行
-fn handle_textarea_enter_key(
-    mut key_events: MessageReader<bevy::input::keyboard::KeyboardInput>,
-    mut textarea_q: Query<&mut ImeInputBox, With<D2SourceCodeTextArea>>,
-    mut text_q: Query<&mut Text, With<ImeInputText>>,
-) {
-    use bevy::input::ButtonState;
-    use bevy::input::keyboard::Key;
-
-    for ev in key_events.read() {
-        if ev.state != ButtonState::Pressed {
-            continue;
-        }
-        if matches!(ev.logical_key, Key::Enter) {
-            for mut input in &mut textarea_q {
-                if !input.focused {
-                    continue;
-                }
-                if let Ok(mut text) = text_q.get_mut(input.text_entity) {
-                    text.0.push('\n');
-                    input.value = text.0.clone();
-                    input.blink_timer = 0.0;
-                }
-            }
-        }
+        let env = VutEnvironment::default();
+        let code_snapshot = state.code.clone();
+        commands.entity(ui_root.0).with_children(|root| {
+            spawn_d2_source_window(root, &env, ui_root.0, &code_snapshot);
+        });
     }
 }
