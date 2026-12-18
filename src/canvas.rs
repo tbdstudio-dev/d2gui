@@ -4,7 +4,7 @@ pub mod vars;
 
 pub use arrow::{ArrowNode, CanvasArrow};
 pub use direction::{CanvasDirection, D2Direction};
-pub use vars::{CanvasVars, D2LayoutEngine};
+pub use vars::{CanvasVars, D2LayoutEngine, D2Var};
 
 use arrow::{
     ArrowHeadAssets, setup_arrow_assets, spawn_canvas_arrow, update_and_draw_canvas_arrows,
@@ -157,10 +157,7 @@ fn on_shape_click_for_connect(mut click: On<PointerClick>, mut mode: ResMut<Canv
     }
     click.propagate(false);
 
-    // 避免連續重複加入同一個形狀
-    if entities.last() != Some(&click.entity) {
-        entities.push(click.entity);
-    }
+    entities.push(click.entity);
 }
 
 fn finish_arrow_chain_on_esc_or_right_click(

@@ -19,7 +19,7 @@ use tooltip::{
     GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
     update_global_tooltip,
 };
-use vars::spawn_vars_controls;
+use vars::{ToolbarEngineMenu, ToolbarThemeMenu, init_toolbar_vars_dropdowns, spawn_vars_controls};
 
 #[derive(Component)]
 pub struct ToolbarWindow;
@@ -41,6 +41,7 @@ impl Plugin for ToolbarPlugin {
                     init_toolbar_window,
                     init_global_tooltip,
                     init_toolbar_direction_dropdown,
+                    init_toolbar_vars_dropdowns,
                 ),
             )
             .add_systems(
@@ -216,6 +217,7 @@ pub(super) fn spawn_dropdown_tool_button<'a>(
     parent: &'a mut ChildSpawnerCommands,
     initial_label: &str,
     tooltip_text: &'static str,
+    label_marker: impl Bundle,
 ) -> EntityCommands<'a> {
     let mut cmd = parent.spawn((
         ToolButtonTooltip {
@@ -241,7 +243,7 @@ pub(super) fn spawn_dropdown_tool_button<'a>(
 
     cmd.with_children(|btn| {
         btn.spawn((
-            direction::ToolbarDirectionLabel,
+            label_marker,
             Text::new(initial_label),
             TextFont {
                 font_size: FontSize::Px(13.5),
@@ -265,6 +267,7 @@ pub(super) fn spawn_dropdown_tool_button<'a>(
 
     cmd
 }
+
 fn on_connect_tool_click(
     mut click: On<PointerClick>,
     mut mode: ResMut<CanvasToolMode>,

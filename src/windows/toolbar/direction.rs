@@ -17,7 +17,7 @@ pub struct ToolbarDirectionLabel;
 pub struct ToolbarDirectionMenu;
 
 pub fn spawn_direction_control(row: &mut ChildSpawnerCommands) {
-    spawn_dropdown_tool_button(row, "down", "Layout Direction")
+    spawn_dropdown_tool_button(row, "down", "Layout Direction", ToolbarDirectionLabel)
         .insert(ToolbarDirectionBtn)
         .observe(on_toggle_direction_dropdown);
 }
