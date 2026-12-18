@@ -14,7 +14,7 @@ use std::fmt;
 pub enum CanvasToolMode {
     #[default]
     SelectAndDrag,
-    ConnectArrow(Option<Entity>),
+    ConnectArrow(Vec<Entity>),
 }
 
 #[derive(Component, Clone, Debug)]
@@ -49,7 +49,13 @@ impl Plugin for CanvasPlugin {
         app.init_resource::<ShapeSpawnCounter>()
             .init_resource::<CanvasToolMode>()
             .add_systems(Startup, (setup_arrow_assets, spawn_initial_shapes))
-            .add_systems(Update, update_and_draw_canvas_arrows);
+            .add_systems(
+                Update,
+                (
+                    finish_arrow_chain_on_esc_or_right_click,
+                    update_and_draw_canvas_arrows,
+                ),
+            );
     }
 }
 
@@ -138,49 +144,47 @@ fn on_shape_drag(
     }
 }
 
-fn on_shape_click_for_connect(
-    mut click: On<PointerClick>,
+fn on_shape_click_for_connect(mut click: On<PointerClick>, mut mode: ResMut<CanvasToolMode>) {
+    let CanvasToolMode::ConnectArrow(ref mut entities) = *mode else {
+        return;
+    };
+    if click.button != PointerButton::Primary {
+        return;
+    }
+    click.propagate(false);
+
+    // 避免連續重複加入同一個形狀
+    if entities.last() != Some(&click.entity) {
+        entities.push(click.entity);
+    }
+}
+
+fn finish_arrow_chain_on_esc_or_right_click(
     mut commands: Commands,
     mut mode: ResMut<CanvasToolMode>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
     shape_q: Query<&CanvasShape>,
     arrow_assets: Res<ArrowHeadAssets>,
 ) {
-    let CanvasToolMode::ConnectArrow(start_opt) = *mode else {
+    let CanvasToolMode::ConnectArrow(ref entities) = *mode else {
         return;
     };
-    click.propagate(false);
 
-    match start_opt {
-        None => {
-            *mode = CanvasToolMode::ConnectArrow(Some(click.entity));
+    if keys.just_pressed(KeyCode::Escape) || mouse_buttons.just_pressed(MouseButton::Right) {
+        let nodes: Vec<ArrowNode> = entities
+            .iter()
+            .filter_map(|&entity| {
+                shape_q.get(entity).ok().map(|shape| ArrowNode {
+                    entity,
+                    shape_id: shape.id.clone(),
+                })
+            })
+            .collect();
+
+        if nodes.len() >= 2 {
+            spawn_canvas_arrow(&mut commands, &arrow_assets, nodes, None);
         }
-        Some(start_entity) => {
-            if start_entity == click.entity {
-                *mode = CanvasToolMode::ConnectArrow(None);
-                return;
-            }
-
-            if let (Ok(start_shape), Ok(end_shape)) =
-                (shape_q.get(start_entity), shape_q.get(click.entity))
-            {
-                spawn_canvas_arrow(
-                    &mut commands,
-                    &arrow_assets,
-                    vec![
-                        ArrowNode {
-                            entity: start_entity,
-                            shape_id: start_shape.id.clone(),
-                        },
-                        ArrowNode {
-                            entity: click.entity,
-                            shape_id: end_shape.id.clone(),
-                        },
-                    ],
-                    None,
-                );
-            }
-
-            *mode = CanvasToolMode::SelectAndDrag;
-        }
+        *mode = CanvasToolMode::SelectAndDrag;
     }
 }

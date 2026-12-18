@@ -349,7 +349,7 @@ fn on_connect_tool_click(
     // 點擊 ↗ 按鈕可在「連線模式」與「一般拖曳模式」之間切換
     *mode = match *mode {
         CanvasToolMode::ConnectArrow(_) => CanvasToolMode::SelectAndDrag,
-        CanvasToolMode::SelectAndDrag => CanvasToolMode::ConnectArrow(None),
+        CanvasToolMode::SelectAndDrag => CanvasToolMode::ConnectArrow(Vec::new()),
     };
 }
 
