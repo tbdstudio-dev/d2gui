@@ -258,7 +258,7 @@ fn expand_d2_arrow_markers(svg: &str) -> String {
             let p_prev = pts[pts.len() - 2];
             let angle_deg = (p_end.y - p_prev.y).atan2(p_end.x - p_prev.x).to_degrees();
             arrows_svg.push_str(&format!(
-                r#"<polygon points="0,0 -10,-4.5 -10,4.5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
+                r#"<polygon points="3,0 -9,-5 -9,5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
                 p_end.x, p_end.y, angle_deg
             ));
         }
@@ -271,7 +271,7 @@ fn expand_d2_arrow_markers(svg: &str) -> String {
                 .atan2(p_start.x - p_next.x)
                 .to_degrees();
             arrows_svg.push_str(&format!(
-                r#"<polygon points="0,0 -10,-4.5 -10,4.5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
+                r#"<polygon points="3,0 -9,-5 -9,5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
                 p_start.x, p_start.y, angle_deg
             ));
         }
