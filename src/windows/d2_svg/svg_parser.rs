@@ -1,0 +1,475 @@
+use bevy::math::Vec2;
+use std::collections::HashMap;
+
+pub(super) struct SvgText {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) font_size: f32,
+    pub(super) content: String,
+}
+
+fn attr_str<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(r#"{name}=""#);
+    tag.split(&key).nth(1)?.split('"').next()
+}
+
+fn attr_f32(tag: &str, name: &str) -> Option<f32> {
+    attr_str(tag, name)?.trim().parse().ok()
+}
+
+fn style_val<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
+    style.split(';').find_map(|decl| {
+        let (k, v) = decl.split_once(':')?;
+        k.trim().eq_ignore_ascii_case(prop).then_some(v.trim())
+    })
+}
+
+pub(super) fn inner_viewbox(svg: &str) -> (f32, f32, f32, f32) {
+    let slice = svg
+        .find(r#"<svg class="d2-svg""#)
+        .map(|i| &svg[i..])
+        .unwrap_or(svg);
+    slice
+        .split(r#"viewBox=""#)
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .map(|vb| {
+            let nums: Vec<f32> = vb
+                .split_whitespace()
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            if nums.len() == 4 {
+                (nums[0], nums[1], nums[2], nums[3])
+            } else {
+                (-101.0, -101.0, 415.0, 766.0)
+            }
+        })
+        .unwrap_or((-101.0, -101.0, 415.0, 766.0))
+}
+
+pub(super) fn extract_svg_texts(svg: &str) -> Vec<SvgText> {
+    let mut out = Vec::new();
+    let mut rest = svg;
+    while let Some(idx) = rest.find("<text") {
+        let after = &rest[idx..];
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
+        let open = &after[..open_end];
+        let body = &after[open_end + 1..];
+        let Some(close) = body.find("</text>") else {
+            break;
+        };
+        let content = body[..close].trim().to_string();
+        let style = attr_str(open, "style").unwrap_or("");
+        let font_size = attr_f32(open, "font-size")
+            .or_else(|| {
+                style_val(style, "font-size").and_then(|v| v.trim_end_matches("px").parse().ok())
+            })
+            .unwrap_or(16.0);
+
+        if let (Some(x), Some(y)) = (attr_f32(open, "x"), attr_f32(open, "y")) {
+            out.push(SvgText {
+                x,
+                y,
+                font_size,
+                content,
+            });
+        }
+        rest = &body[close + "</text>".len()..];
+    }
+    out
+}
+
+fn strip_tag_block(svg: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(start) = rest.find(&open) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        if let Some(end) = after.find(&close) {
+            rest = &after[end + close.len()..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn parse_d2_css_colors(svg: &str) -> (HashMap<String, String>, HashMap<String, String>) {
+    let mut fills = HashMap::new();
+    let mut strokes = HashMap::new();
+    let mut rest = svg;
+    while let Some(s) = rest.find("<style") {
+        let after = &rest[s..];
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
+        let body = &after[open_end + 1..];
+        let Some(close) = body.find("</style>") else {
+            break;
+        };
+        let css = &body[..close];
+
+        for rule in css.split('}') {
+            let Some((selector, decls)) = rule.split_once('{') else {
+                continue;
+            };
+            for sel in selector.split(',') {
+                let last_token = sel.split_whitespace().last().unwrap_or("").trim();
+                if let Some(name) = last_token.strip_prefix('.') {
+                    if name.starts_with("fill-") {
+                        if let Some(val) = style_val(decls, "fill") {
+                            if !val.starts_with("url(") {
+                                fills.insert(name.to_string(), val.to_string());
+                            }
+                        }
+                    } else if name.starts_with("stroke-") {
+                        if let Some(val) = style_val(decls, "stroke") {
+                            strokes.insert(name.to_string(), val.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        rest = &body[close + "</style>".len()..];
+    }
+    (fills, strokes)
+}
+
+fn fix_element_colors(
+    raw_tag: &str,
+    tag_kind: &str,
+    css_fills: &HashMap<String, String>,
+    css_strokes: &HashMap<String, String>,
+    default_shape_fill: &str,
+) -> String {
+    let style = attr_str(raw_tag, "style").unwrap_or("");
+    let class_attr = attr_str(raw_tag, "class").unwrap_or("");
+    let orig_fill = attr_str(raw_tag, "fill").unwrap_or("");
+
+    let resolved_fill = class_attr
+        .split_whitespace()
+        .find_map(|c| css_fills.get(c))
+        .map(|s| s.as_str());
+
+    let resolved_stroke = class_attr
+        .split_whitespace()
+        .find_map(|c| css_strokes.get(c))
+        .map(|s| s.as_str());
+
+    let is_explicit_no_fill = orig_fill == "none" || style_val(style, "fill") == Some("none");
+
+    let target_fill: Option<&str> = if is_explicit_no_fill {
+        None
+    } else if orig_fill.starts_with("url(") || class_attr.contains("sketch-overlay") {
+        Some("none")
+    } else if let Some(c) = resolved_fill {
+        Some(c)
+    } else if tag_kind != "g"
+        && (orig_fill == "#000"
+            || orig_fill == "#000000"
+            || orig_fill.eq_ignore_ascii_case("black"))
+    {
+        Some(default_shape_fill)
+    } else {
+        None
+    };
+
+    let target_stroke: Option<&str> = resolved_stroke;
+
+    let mut out = raw_tag.to_string();
+
+    if let Some(new_fill) = target_fill {
+        let mut stripped = String::with_capacity(out.len());
+        let mut r = out.as_str();
+        while let Some(f_pos) = r.find(r#" fill=""#) {
+            stripped.push_str(&r[..f_pos]);
+            let after_f = &r[f_pos + r#" fill=""#.len()..];
+            if let Some(q_end) = after_f.find('"') {
+                r = &after_f[q_end + 1..];
+            } else {
+                r = "";
+                break;
+            }
+        }
+        stripped.push_str(r);
+        out = format!(r#"{stripped} fill="{new_fill}""#);
+    }
+
+    if let Some(new_stroke) = target_stroke {
+        let mut stripped = String::with_capacity(out.len());
+        let mut r = out.as_str();
+        while let Some(s_pos) = r.find(r#" stroke=""#) {
+            stripped.push_str(&r[..s_pos]);
+            let after_s = &r[s_pos + r#" stroke=""#.len()..];
+            if let Some(q_end) = after_s.find('"') {
+                r = &after_s[q_end + 1..];
+            } else {
+                r = "";
+                break;
+            }
+        }
+        stripped.push_str(r);
+        if !stripped.contains("stroke-width=") {
+            out = format!(r#"{stripped} stroke="{new_stroke}" stroke-width="2""#);
+        } else {
+            out = format!(r#"{stripped} stroke="{new_stroke}""#);
+        }
+    }
+
+    out
+}
+pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
+    let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(svg);
+    let (css_fills, css_strokes) = parse_d2_css_colors(svg);
+
+    let default_shape_fill = css_fills
+        .get("fill-B4")
+        .or_else(|| css_fills.get("fill-N6"))
+        .map(|s| s.as_str())
+        .unwrap_or("#F7F8FE");
+
+    let root_stroke = css_strokes
+        .get("stroke-B1")
+        .or_else(|| css_strokes.get("stroke-N1"))
+        .map(|s| s.as_str())
+        .unwrap_or("#0D32B2");
+
+    let inner = if let Some(pos) = svg.find(r#"<svg class="d2-svg""#) {
+        let after = &svg[pos..];
+        let body_start = after.find('>').map(|i| i + 1).unwrap_or(0);
+        let body = &after[body_start..];
+        let trimmed = body.trim_end();
+        if let Some(without_outer) = trimmed.strip_suffix("</svg>") {
+            let without_outer = without_outer.trim_end();
+            without_outer
+                .strip_suffix("</svg>")
+                .unwrap_or(without_outer)
+        } else {
+            trimmed
+        }
+    } else {
+        svg
+    };
+
+    let cleaned = strip_tag_block(inner, "style");
+    let cleaned = strip_tag_block(&cleaned, "mask");
+    let cleaned = strip_tag_block(&cleaned, "pattern");
+
+    let mut no_mask = String::with_capacity(cleaned.len());
+    let mut rest = cleaned.as_str();
+    while let Some(m) = rest.find(r#" mask="url("#) {
+        no_mask.push_str(&rest[..m]);
+        let after = &rest[m + 1..];
+        if let Some(end_q) = after[r#"mask="url("#.len()..].find('"') {
+            rest = &after[r#"mask="url("#.len() + end_q + 1..];
+        } else {
+            rest = after;
+            break;
+        }
+    }
+    no_mask.push_str(rest);
+
+    let mut groups_done = String::with_capacity(no_mask.len());
+    let mut cur = no_mask.as_str();
+    while let Some(idx) = cur.find("<g ") {
+        groups_done.push_str(&cur[..idx]);
+        let after = &cur[idx..];
+        let Some(gt) = after.find('>') else {
+            groups_done.push_str(after);
+            cur = "";
+            break;
+        };
+        let is_self_closing = after[..gt].ends_with('/');
+        let raw_tag = if is_self_closing {
+            &after[..gt - 1]
+        } else {
+            &after[..gt]
+        };
+        let fixed = fix_element_colors(raw_tag, "g", &css_fills, &css_strokes, default_shape_fill);
+        if is_self_closing {
+            groups_done.push_str(&format!("{fixed}/>"));
+        } else {
+            groups_done.push_str(&format!("{fixed}>"));
+        }
+        cur = &after[gt + 1..];
+    }
+    groups_done.push_str(cur);
+
+    let mut rects_done = String::with_capacity(groups_done.len());
+    let mut cur = groups_done.as_str();
+    while let Some(idx) = cur.find("<rect ") {
+        rects_done.push_str(&cur[..idx]);
+        let after = &cur[idx..];
+        let Some(end) = after.find("/>") else {
+            rects_done.push_str(after);
+            cur = "";
+            break;
+        };
+        let fixed = fix_element_colors(
+            &after[..end],
+            "rect",
+            &css_fills,
+            &css_strokes,
+            default_shape_fill,
+        );
+        rects_done.push_str(&format!("{fixed}/>"));
+        cur = &after[end + 2..];
+    }
+    rects_done.push_str(cur);
+
+    let mut paths_done = String::with_capacity(rects_done.len() + 512);
+    let mut cur = rects_done.as_str();
+    while let Some(idx) = cur.find("<path ") {
+        paths_done.push_str(&cur[..idx]);
+        let after = &cur[idx..];
+        let Some(gt) = after.find('>') else {
+            paths_done.push_str(after);
+            cur = "";
+            break;
+        };
+        let is_self_closing = after[..gt].ends_with('/');
+        let raw_tag = if is_self_closing {
+            &after[..gt - 1]
+        } else {
+            &after[..gt]
+        };
+
+        let style = attr_str(raw_tag, "style").unwrap_or("");
+        let tag_fixed = fix_element_colors(
+            raw_tag,
+            "path",
+            &css_fills,
+            &css_strokes,
+            default_shape_fill,
+        );
+
+        if let Some(dasharray) = style_val(style, "stroke-dasharray") {
+            let clean_dash = dasharray.replace(',', " ");
+            let from: f32 = style_val(style, "stroke-dashoffset")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(-14.0);
+            let dur = style_val(style, "animation")
+                .and_then(|a| a.split_whitespace().find(|tok| tok.ends_with('s')))
+                .unwrap_or("1s");
+
+            if is_self_closing {
+                paths_done.push_str(&format!(
+                    r#"{tag_fixed} stroke-dasharray="{clean_dash}" stroke-dashoffset="0"><animate attributeName="stroke-dashoffset" from="0" to="{from}" dur="{dur}" repeatCount="indefinite" /></path>"#
+                ));
+            } else {
+                paths_done.push_str(&format!(
+                    r#"{tag_fixed} stroke-dasharray="{clean_dash}" stroke-dashoffset="0"><animate attributeName="stroke-dashoffset" from="0" to="{from}" dur="{dur}" repeatCount="indefinite" />"#
+                ));
+            }
+        } else if is_self_closing {
+            paths_done.push_str(&format!("{tag_fixed}/>"));
+        } else {
+            paths_done.push_str(&format!("{tag_fixed}>"));
+        }
+        cur = &after[gt + 1..];
+    }
+    paths_done.push_str(cur);
+
+    let svg_ns = ["http://w3.org", "/2000/svg"].concat();
+    let out = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><svg xmlns="{svg_ns}" fill="none" stroke="{root_stroke}" stroke-width="2" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
+    );
+    expand_d2_arrow_markers(&out)
+}
+
+fn expand_d2_arrow_markers(svg: &str) -> String {
+    let mut arrows_svg = String::new();
+
+    for segment in svg.split("<path ") {
+        let Some(end_idx) = segment.find('>') else {
+            continue;
+        };
+        let attrs = &segment[..end_idx];
+
+        let has_end = attrs.contains("marker-end=");
+        let has_start = attrs.contains("marker-start=");
+        if !has_end && !has_start {
+            continue;
+        }
+
+        let Some(d) = extract_attr(attrs, "d") else {
+            continue;
+        };
+        let stroke = extract_attr(attrs, "stroke").unwrap_or("#0A0F25");
+
+        let pts = parse_path_points(d);
+        if pts.len() < 2 {
+            continue;
+        }
+
+        if has_end {
+            let p_end = pts[pts.len() - 1];
+            let p_prev = pts[pts.len() - 2];
+            let angle_deg = (p_end.y - p_prev.y).atan2(p_end.x - p_prev.x).to_degrees();
+            arrows_svg.push_str(&format!(
+                r#"<polygon points="3,0 -9,-5 -9,5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
+                p_end.x, p_end.y, angle_deg
+            ));
+        }
+
+        if has_start {
+            let p_start = pts[0];
+            let p_next = pts[1];
+            let angle_deg = (p_start.y - p_next.y)
+                .atan2(p_start.x - p_next.x)
+                .to_degrees();
+            arrows_svg.push_str(&format!(
+                r#"<polygon points="3,0 -9,-5 -9,5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
+                p_start.x, p_start.y, angle_deg
+            ));
+        }
+    }
+
+    if arrows_svg.is_empty() {
+        return svg.to_string();
+    }
+
+    if let Some(pos) = svg.rfind("</svg>") {
+        let mut result = String::with_capacity(svg.len() + arrows_svg.len());
+        result.push_str(&svg[..pos]);
+        result.push_str(&arrows_svg);
+        result.push_str(&svg[pos..]);
+        result
+    } else {
+        svg.to_string()
+    }
+}
+
+fn extract_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(r#"{name}=""#);
+    let start = attrs.find(&key)? + key.len();
+    let end = attrs[start..].find('"')? + start;
+    Some(&attrs[start..end])
+}
+
+fn parse_path_points(d: &str) -> Vec<Vec2> {
+    let cleaned: String = d
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() || c == ',' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let nums: Vec<f32> = cleaned
+        .split_whitespace()
+        .filter_map(|s| s.parse::<f32>().ok())
+        .collect();
+
+    nums.chunks_exact(2)
+        .map(|pair| Vec2::new(pair[0], pair[1]))
+        .collect()
+}
