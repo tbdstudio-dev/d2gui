@@ -3,6 +3,7 @@ pub mod svg_img;
 mod svg_parser;
 
 use crate::ui::UiRootEntity;
+use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use svg_img::{IconFetchChannel, poll_fetched_d2_icons};
@@ -48,6 +49,7 @@ pub struct D2SvgViewportSlot {
     pub vb_y: f32,
     pub vb_w: f32,
     pub vb_h: f32,
+    pub latest_svg: String,
 }
 
 #[derive(Component)]
@@ -93,6 +95,7 @@ pub fn spawn_d2_svg_window(
                 vb_y: 0.0,
                 vb_w: 1.0,
                 vb_h: 1.0,
+                latest_svg: String::new(),
             },
             Node {
                 position_type: PositionType::Absolute,
@@ -107,6 +110,35 @@ pub fn spawn_d2_svg_window(
             BackgroundColor(Color::WHITE),
             Pickable::IGNORE,
         ));
+
+        // 新增：右上角浮動下載按鈕
+        win.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(22.0),
+                top: Val::Px(56.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.11, 0.13, 0.17, 0.88)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
+            ZIndex(25),
+            Pickable::default(),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new("Download SVG"),
+                TextFont {
+                    font_size: FontSize::Px(12.5),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                Pickable::IGNORE,
+            ));
+        })
+        .observe(on_download_d2_svg_click);
     });
 }
 
@@ -212,6 +244,7 @@ pub fn rebuild_d2_svg_stage(
     slot.vb_y = vb_y;
     slot.vb_w = vb_w;
     slot.vb_h = vb_h;
+    slot.latest_svg = svg_str.to_string();
 
     if let Ok(children) = children_q.get(stage_entity) {
         for child in children.iter() {
@@ -309,5 +342,65 @@ fn on_toggle_d2_svg_window(
         commands.entity(ui_root.0).with_children(|root| {
             spawn_d2_svg_window(root, &env, ui_root.0);
         });
+    }
+}
+
+fn on_download_d2_svg_click(mut click: On<PointerClick>, slot_q: Query<&D2SvgViewportSlot>) {
+    click.propagate(false);
+
+    let Ok(slot) = slot_q.single() else {
+        return;
+    };
+    if slot.latest_svg.is_empty() {
+        warn!("尚未產生可下載的 D2 SVG 內容");
+        return;
+    }
+
+    trigger_svg_download("diagram.svg", &slot.latest_svg);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn trigger_svg_download(filename: &str, svg_content: &str) {
+    use std::fmt::Write;
+    use wasm_bindgen::JsCast;
+    use web_sys::HtmlAnchorElement;
+
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+
+    let prefix = "data:image/svg+xml;charset=utf-8,";
+    let mut href = String::with_capacity(prefix.len() + svg_content.len() * 2);
+    href.push_str(prefix);
+
+    for b in svg_content.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                href.push(b as char);
+            }
+            _ => {
+                let _ = write!(href, "%{b:02X}");
+            }
+        }
+    }
+
+    if let Ok(el) = document.create_element("a") {
+        if let Ok(anchor) = el.dyn_into::<HtmlAnchorElement>() {
+            anchor.set_href(&href);
+            anchor.set_download(filename);
+            anchor.click();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn trigger_svg_download(filename: &str, svg_content: &str) {
+    if let Err(err) = std::fs::write(filename, svg_content) {
+        warn!("儲存 SVG 失敗：{err}");
+    } else {
+        info!("已將 SVG 儲存至本地檔案：{filename}");
     }
 }
