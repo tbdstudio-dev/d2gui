@@ -1,9 +1,4 @@
-use bevy::picking::events::PointerClick;
-use bevy::prelude::*;
-use bevy::text::{FontSize, TextLayout};
-use bevy::window::PrimaryWindow;
-use vut::{ButtonShape, HasModifier, SubWindow, SubWindowClosed, UiButton, VutEnvironment, Widget};
-
+use super::safe_despawn;
 use crate::canvas::arrow::{ArrowHeadVisual, ArrowLabelVisual};
 use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, OpenArrowEditorEvent};
 use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
@@ -11,6 +6,11 @@ use crate::ui::UiRootEntity;
 use crate::windows::d2_source_code::graph_to_code::rebuild_d2_code;
 use crate::windows::d2_source_code::{D2SourceCodeTextArea, D2SourceState};
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
+use bevy::picking::events::PointerClick;
+use bevy::prelude::*;
+use bevy::text::{FontSize, TextLayout};
+use bevy::window::PrimaryWindow;
+use vut::{ButtonShape, HasModifier, SubWindow, SubWindowClosed, UiButton, VutEnvironment, Widget};
 
 #[derive(Component)]
 pub struct ArrowEditorWindow {
@@ -82,7 +82,7 @@ fn on_subwindow_closed_arrow(
 ) {
     for msg in reader.read() {
         if q.contains(msg.window) {
-            commands.entity(msg.window).despawn();
+            safe_despawn(&mut commands, msg.window);
         }
     }
 }
@@ -93,11 +93,10 @@ fn cleanup_hidden_arrow_window(
 ) {
     for (e, node, vis) in &q {
         if node.display == Display::None || !vis.get() {
-            commands.entity(e).despawn();
+            safe_despawn(&mut commands, e);
         }
     }
 }
-
 fn on_open_arrow_editor(
     trigger: On<OpenArrowEditorEvent>,
     mut commands: Commands,
@@ -108,11 +107,12 @@ fn on_open_arrow_editor(
     arrow_q: Query<&CanvasArrow>,
 ) {
     for e in &existing_arrow_q {
-        commands.entity(e).despawn();
+        safe_despawn(&mut commands, e);
     }
     for e in &existing_shape_q {
-        commands.entity(e).despawn();
+        safe_despawn(&mut commands, e);
     }
+
     let arrow_entity = trigger.0;
     let Ok(arrow) = arrow_q.get(arrow_entity) else {
         return;
@@ -124,7 +124,6 @@ fn on_open_arrow_editor(
         .map(|n| n.shape_id.as_str())
         .collect::<Vec<_>>()
         .join("  →  ");
-
     let (win_w, win_h) = (360.0, 236.0);
     let (left_px, top_px) = window_q
         .single()
@@ -158,20 +157,29 @@ fn on_open_arrow_editor(
             GlobalZIndex(100),
         ));
         root.commands().queue(move |world: &mut World| {
-            if let Some(mut node) = world.get_mut::<Node>(win) {
-                node.width = Val::Px(win_w);
-                node.height = Val::Px(win_h);
-                node.min_height = Val::Px(win_h);
-                node.max_height = Val::Px(win_h);
+            if world.get_entity(win).is_err() {
+                return;
             }
-            let body_ent = world
+            if let Some(mut node) = world.get_mut::<Node>(win) {
+                (node.width, node.height, node.min_height, node.max_height) = (
+                    Val::Px(win_w),
+                    Val::Px(win_h),
+                    Val::Px(win_h),
+                    Val::Px(win_h),
+                );
+            }
+            let Some(body_ent) = world
                 .get::<Children>(win)
                 .and_then(|c| c.get(1).copied().or_else(|| c.last().copied()))
-                .unwrap_or(win);
+            else {
+                return;
+            };
+            if world.get_entity(body_ent).is_err() {
+                return;
+            }
             if let Some(mut bnode) = world.get_mut::<Node>(body_ent) {
-                bnode.height = Val::Px(win_h - 36.0);
-                bnode.max_height = Val::Px(win_h - 36.0);
-                bnode.flex_grow = 0.0;
+                (bnode.height, bnode.max_height, bnode.flex_grow) =
+                    (Val::Px(win_h - 36.0), Val::Px(win_h - 36.0), 0.0);
             }
 
             world.commands().entity(body_ent).with_children(|body| {
@@ -228,11 +236,16 @@ fn on_open_arrow_editor(
                             .entity(input_entity)
                             .insert(ArrowLabelInput);
                         field.commands().queue(move |w: &mut World| {
+                            if w.get_entity(input_entity).is_err() {
+                                return;
+                            }
                             if let Some(mut n) = w.get_mut::<Node>(input_entity) {
-                                n.height = Val::Px(38.0);
-                                n.min_height = Val::Px(38.0);
-                                n.max_height = Val::Px(38.0);
-                                n.overflow = Overflow::clip();
+                                (n.height, n.min_height, n.max_height, n.overflow) = (
+                                    Val::Px(38.0),
+                                    Val::Px(38.0),
+                                    Val::Px(38.0),
+                                    Overflow::clip(),
+                                );
                             }
                         });
                     });
@@ -259,7 +272,6 @@ fn on_open_arrow_editor(
                             .shape(ButtonShape::Pill)
                             .spawn(actions, &env);
                         actions.commands().entity(del_btn).observe(on_delete_arrow);
-
                         actions
                             .spawn(Node {
                                 flex_direction: FlexDirection::Row,
@@ -274,7 +286,6 @@ fn on_open_arrow_editor(
                                     .commands()
                                     .entity(cancel_btn)
                                     .observe(on_cancel_editor);
-
                                 let save_btn = UiButton::solid("Save")
                                     .shape(ButtonShape::Pill)
                                     .spawn(right, &env);
@@ -293,7 +304,7 @@ fn on_cancel_editor(
     win_q: Query<Entity, With<ArrowEditorWindow>>,
 ) {
     for e in &win_q {
-        commands.entity(e).despawn();
+        safe_despawn(&mut commands, e);
     }
 }
 
@@ -324,8 +335,7 @@ fn on_save_arrow(
     if let (Some(val), Ok(mut arrow)) = (trimmed, arrows.p0().get_mut(editor.arrow_entity)) {
         arrow.label = if val.is_empty() { None } else { Some(val) };
     }
-    commands.entity(win_ent).despawn();
-
+    safe_despawn(&mut commands, win_ent);
     rebuild_d2_code(
         &all_dirs,
         &all_vars,
@@ -358,18 +368,17 @@ fn on_delete_arrow(
     };
     if let Ok(heads) = head_q.get(editor.arrow_entity) {
         for &h in &heads.0 {
-            commands.entity(h).despawn();
+            safe_despawn(&mut commands, h);
         }
     }
     if let Ok(lbl) = lbl_q.get(editor.arrow_entity) {
-        commands.entity(lbl.0).despawn();
+        safe_despawn(&mut commands, lbl.0);
     }
     if let Ok(mut arrow) = arrows.p0().get_mut(editor.arrow_entity) {
         arrow.nodes.clear();
     }
-    commands.entity(editor.arrow_entity).despawn();
-    commands.entity(win_ent).despawn();
-
+    safe_despawn(&mut commands, editor.arrow_entity);
+    safe_despawn(&mut commands, win_ent);
     rebuild_d2_code(
         &all_dirs,
         &all_vars,

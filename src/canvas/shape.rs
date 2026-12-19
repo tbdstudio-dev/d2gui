@@ -1,0 +1,339 @@
+use bevy::picking::events::{PointerClick, PointerDrag, PointerDragStart};
+use bevy::prelude::*;
+use bevy::sprite::Anchor;
+use bevy::text::FontSize;
+use bevy::window::PrimaryWindow;
+use std::fmt;
+
+use super::CanvasToolMode;
+use crate::windows::shape_editor_modal::ShapeEditorWindow;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+pub const DEFAULT_SHAPE_SIZE: Vec2 = Vec2::new(130.0, 90.0);
+
+static SPAWN_Z_STEP: AtomicU32 = AtomicU32::new(10);
+
+fn next_spawn_z() -> f32 {
+    SPAWN_Z_STEP.fetch_add(1, Ordering::Relaxed) as f32 * 10.0
+}
+
+#[derive(Event, Debug, Clone, Copy)]
+pub struct OpenShapeEditorEvent(pub Entity);
+
+#[derive(Component, Clone, Debug)]
+pub struct CanvasShape {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub size: Vec2,
+}
+
+#[derive(Component)]
+pub struct ShapeTitleText;
+
+#[derive(Resource)]
+pub struct ShapeAssets {
+    pub unit_rect: Handle<Mesh>,
+    pub body_mat: Handle<ColorMaterial>,
+    pub border_mat: Handle<ColorMaterial>,
+}
+
+pub fn setup_shape_assets(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    commands.insert_resource(ShapeAssets {
+        unit_rect: meshes.add(Rectangle::new(1.0, 1.0)),
+        body_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.14, 0.17, 0.23))),
+        border_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.32, 0.38, 0.48))),
+    });
+}
+
+impl fmt::Display for CanvasShape {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let escaped = self.label.replace('"', "\\\"");
+        if self.kind.is_empty() || self.kind == "rectangle" {
+            write!(f, "{}: \"{}\"", self.id, escaped)
+        } else {
+            write!(f, "{}: \"{}\" {{ shape: {} }}", self.id, escaped, self.kind)
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct ShapeSpawnCounter(pub usize);
+
+fn bring_shape_to_front(
+    target: Option<Entity>,
+    shapes: &mut Query<(Entity, &mut Transform), With<CanvasShape>>,
+) {
+    let mut list: Vec<(Entity, f32)> = shapes
+        .iter()
+        .filter(|(e, _)| Some(*e) != target)
+        .map(|(e, tf)| (e, tf.translation.z))
+        .collect();
+    list.sort_by(|a, b| a.1.total_cmp(&b.1));
+
+    for (idx, (ent, _)) in list.iter().enumerate() {
+        if let Ok((_, mut tf)) = shapes.get_mut(*ent) {
+            tf.translation.z = (idx + 1) as f32 * 10.0;
+        }
+    }
+    if let Some(top_ent) = target {
+        let top_z = (list.len() + 1) as f32 * 10.0;
+        if let Ok((_, mut tf)) = shapes.get_mut(top_ent) {
+            tf.translation.z = top_z;
+        }
+    }
+}
+
+pub fn spawn_draggable_shape(
+    commands: &mut Commands,
+    position: Vec2,
+    size: Vec2,
+    header_color: Color,
+    id: &str,
+    label: &str,
+    kind: &str,
+) -> Entity {
+    let header_h = 24.0_f32.min(size.y * 0.4);
+    let border_thickness = 1.5;
+    let id_str = id.to_string();
+    let label_str = label.to_string();
+
+    let ent = commands
+        .spawn((
+            CanvasShape {
+                id: id_str.clone(),
+                label: label_str.clone(),
+                kind: kind.into(),
+                size,
+            },
+            Sprite {
+                color: Color::NONE,
+                custom_size: Some(size),
+                ..default()
+            },
+            Transform::from_xyz(position.x, position.y, next_spawn_z()),
+            Pickable::default(),
+        ))
+        .observe(on_shape_drag_start)
+        .observe(on_shape_drag)
+        .observe(on_shape_click_for_connect)
+        .id();
+
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(ent).is_err() {
+            return;
+        }
+        let unit_rect = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Rectangle::new(1.0, 1.0));
+        let (body_mat, border_mat, header_mat) = {
+            let mut materials = world.resource_mut::<Assets<ColorMaterial>>();
+            (
+                materials.add(ColorMaterial::from_color(Color::srgb(0.14, 0.17, 0.23))),
+                materials.add(ColorMaterial::from_color(Color::srgb(0.32, 0.38, 0.48))),
+                materials.add(ColorMaterial::from_color(header_color)),
+            )
+        };
+
+        let header_y = (size.y - header_h) * 0.5;
+        let divider_y = size.y * 0.5 - header_h;
+        let body_top_y = divider_y - 8.0;
+        let body_left_x = -size.x * 0.5 + 10.0;
+
+        world.commands().entity(ent).with_children(|parent| {
+            // 1. 外框層 (-0.1)
+            parent.spawn((
+                Mesh2d(unit_rect.clone()),
+                MeshMaterial2d(border_mat.clone()),
+                Transform::from_xyz(0.0, 0.0, -0.1).with_scale(Vec3::new(
+                    size.x + border_thickness * 2.0,
+                    size.y + border_thickness * 2.0,
+                    1.0,
+                )),
+                Pickable::IGNORE,
+            ));
+
+            // 2. 卡片主體底色 (0.0)
+            parent.spawn((
+                Mesh2d(unit_rect.clone()),
+                MeshMaterial2d(body_mat),
+                Transform::from_xyz(0.0, 0.0, 0.0).with_scale(size.extend(1.0)),
+                Pickable::IGNORE,
+            ));
+
+            // 3. 頂部標題列色塊 (+0.1)
+            parent.spawn((
+                Mesh2d(unit_rect.clone()),
+                MeshMaterial2d(header_mat),
+                Transform::from_xyz(0.0, header_y, 0.1)
+                    .with_scale(Vec3::new(size.x, header_h, 1.0)),
+                Pickable::IGNORE,
+            ));
+
+            // 4. 中間水平分隔線 (+0.2)
+            parent.spawn((
+                Mesh2d(unit_rect),
+                MeshMaterial2d(border_mat),
+                Transform::from_xyz(0.0, divider_y, 0.2).with_scale(Vec3::new(size.x, 1.5, 1.0)),
+                Pickable::IGNORE,
+            ));
+
+            // 5. 標題列文字 (+0.3)
+            parent.spawn((
+                ShapeTitleText,
+                Text2d::new(label_str),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                Transform::from_xyz(0.0, header_y, 0.3),
+                Pickable::IGNORE,
+            ));
+
+            // 6. 下方內容區文字 (+0.3)
+            parent.spawn((
+                Text2d::new(format!("+ id: {id_str}")),
+                TextFont {
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.78, 0.84, 0.92)),
+                Anchor::TOP_LEFT,
+                Transform::from_xyz(body_left_x, body_top_y, 0.3),
+                Pickable::IGNORE,
+            ));
+        });
+    });
+
+    ent
+}
+
+fn on_shape_drag_start(
+    drag_start: On<PointerDragStart>,
+    mode: Res<CanvasToolMode>,
+    mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
+) {
+    if *mode != CanvasToolMode::SelectAndDrag {
+        return;
+    }
+    bring_shape_to_front(Some(drag_start.entity), &mut shapes);
+}
+
+fn on_shape_drag(
+    drag: On<PointerDrag>,
+    mode: Res<CanvasToolMode>,
+    mut query: Query<&mut Transform, With<CanvasShape>>,
+) {
+    if *mode != CanvasToolMode::SelectAndDrag {
+        return;
+    }
+    if let Ok(mut transform) = query.get_mut(drag.entity) {
+        transform.translation.x += drag.delta.x;
+        transform.translation.y -= drag.delta.y;
+    }
+}
+
+fn on_shape_click_for_connect(
+    mut click: On<PointerClick>,
+    mut mode: ResMut<CanvasToolMode>,
+    mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
+) {
+    let CanvasToolMode::ConnectArrow(ref mut entities) = *mode else {
+        return;
+    };
+    if click.button != PointerButton::Primary {
+        return;
+    }
+    click.propagate(false);
+    bring_shape_to_front(Some(click.entity), &mut shapes);
+    entities.push(click.entity);
+}
+
+pub(super) fn detect_shape_click(
+    buttons: Res<ButtonInput<MouseButton>>,
+    mode: Res<CanvasToolMode>,
+    arrow_win_q: Query<(), With<crate::windows::arrow_editor_modal::ArrowEditorWindow>>,
+    shape_win_q: Query<(), With<ShapeEditorWindow>>,
+    window_q: Query<&Window, With<PrimaryWindow>>,
+    camera_q: Query<(&Camera, &GlobalTransform)>,
+    mut shapes: Query<(Entity, &mut Transform, &CanvasShape)>,
+    mut press_pos: Local<Option<Vec2>>,
+    mut commands: Commands,
+) {
+    if !arrow_win_q.is_empty() || !shape_win_q.is_empty() || *mode != CanvasToolMode::SelectAndDrag
+    {
+        *press_pos = None;
+        return;
+    }
+    let (Ok(win), Ok((cam, cam_tf))) = (window_q.single(), camera_q.single()) else {
+        return;
+    };
+    let Some(cursor_screen) = win.cursor_position() else {
+        return;
+    };
+    if buttons.just_pressed(MouseButton::Left) {
+        *press_pos = Some(cursor_screen);
+    }
+    if buttons.just_released(MouseButton::Left) {
+        let Some(start) = press_pos.take() else {
+            return;
+        };
+        if start.distance(cursor_screen) > 5.0 {
+            return;
+        }
+        let Ok(cursor) = cam.viewport_to_world_2d(cam_tf, cursor_screen) else {
+            return;
+        };
+        let mut sorted: Vec<(Entity, f32, Vec2, Vec2)> = shapes
+            .iter()
+            .map(|(ent, tf, sh)| {
+                (
+                    ent,
+                    tf.translation.z,
+                    tf.translation.truncate(),
+                    sh.size * 0.5,
+                )
+            })
+            .collect();
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+        for (ent, _, pos, half) in sorted {
+            if (cursor.x - pos.x).abs() <= half.x && (cursor.y - pos.y).abs() <= half.y {
+                let mut z_query =
+                    shapes.transmute_lens_filtered::<(Entity, &mut Transform), With<CanvasShape>>();
+                bring_shape_to_front(Some(ent), &mut z_query.query());
+                commands.trigger(OpenShapeEditorEvent(ent));
+                return;
+            }
+        }
+    }
+}
+
+pub(super) fn draw_selected_shape_highlight(
+    mut gizmos: Gizmos,
+    editor_q: Query<(&ShapeEditorWindow, Option<&InheritedVisibility>)>,
+    shapes: Query<(&Transform, &CanvasShape)>,
+) {
+    let Ok((editor, vis)) = editor_q.single() else {
+        return;
+    };
+    if vis.is_some_and(|v| !v.get()) {
+        return;
+    }
+    let Ok((tf, sh)) = shapes.get(editor.shape_entity) else {
+        return;
+    };
+    let pos = tf.translation.truncate();
+    let sz = sh.size;
+    gizmos.rect_2d(pos, sz + Vec2::splat(8.0), Color::srgb(1.0, 0.80, 0.20));
+    gizmos.rect_2d(
+        pos,
+        sz + Vec2::splat(14.0),
+        Color::srgba(1.0, 0.80, 0.20, 0.45),
+    );
+}

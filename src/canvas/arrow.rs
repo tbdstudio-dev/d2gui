@@ -5,6 +5,7 @@ use std::fmt;
 
 use super::{CanvasShape, CanvasToolMode};
 use crate::windows::arrow_editor_modal::ArrowEditorWindow;
+use crate::windows::safe_despawn;
 
 #[derive(Event, Debug, Clone, Copy)]
 pub struct OpenArrowEditorEvent(pub Entity);
@@ -45,10 +46,15 @@ pub struct ArrowHeadVisual(pub Vec<Entity>);
 #[derive(Component)]
 pub struct ArrowLabelVisual(pub Entity);
 
+#[derive(Component)]
+pub struct ArrowLineVisual(pub Vec<Entity>);
+
 #[derive(Resource)]
 pub struct ArrowHeadAssets {
     pub mesh: Handle<Mesh>,
+    pub line_mesh: Handle<Mesh>,
     pub material: Handle<ColorMaterial>,
+    pub selected_material: Handle<ColorMaterial>,
 }
 
 pub fn setup_arrow_assets(
@@ -59,7 +65,9 @@ pub fn setup_arrow_assets(
     let tri = Triangle2d::new(Vec2::ZERO, Vec2::new(-12.0, 6.0), Vec2::new(-12.0, -6.0));
     commands.insert_resource(ArrowHeadAssets {
         mesh: meshes.add(tri),
-        material: materials.add(Color::srgb(0.88, 0.92, 0.98)),
+        line_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
+        material: materials.add(ColorMaterial::from_color(Color::srgb(0.88, 0.92, 0.98))),
+        selected_material: materials.add(ColorMaterial::from_color(Color::srgb(1.0, 0.80, 0.20))),
     });
 }
 
@@ -69,7 +77,8 @@ pub fn spawn_canvas_arrow(
     nodes: Vec<ArrowNode>,
     label: Option<String>,
 ) -> Entity {
-    let heads = (0..nodes.len().saturating_sub(1))
+    let seg_count = nodes.len().saturating_sub(1);
+    let heads = (0..seg_count)
         .map(|_| {
             commands
                 .spawn((
@@ -77,10 +86,27 @@ pub fn spawn_canvas_arrow(
                     MeshMaterial2d(assets.material.clone()),
                     Transform::from_xyz(0.0, 0.0, 2.0),
                     Visibility::Hidden,
+                    Pickable::IGNORE,
                 ))
                 .id()
         })
         .collect();
+
+    // 每個線段預先建立 4 條線段 Mesh（一般線段用 1 條，自循環折線用 4 條），Z = 1.0 確保永遠在最底層
+    let lines = (0..seg_count * 4)
+        .map(|_| {
+            commands
+                .spawn((
+                    Mesh2d(assets.line_mesh.clone()),
+                    MeshMaterial2d(assets.material.clone()),
+                    Transform::from_xyz(0.0, 0.0, 1.0),
+                    Visibility::Hidden,
+                    Pickable::IGNORE,
+                ))
+                .id()
+        })
+        .collect();
+
     let lbl_ent = commands
         .spawn((
             Text2d::new(label.clone().unwrap_or_default()),
@@ -94,13 +120,40 @@ pub fn spawn_canvas_arrow(
             Pickable::IGNORE,
         ))
         .id();
-    commands
+
+    let arrow_ent = commands
         .spawn((
             CanvasArrow { nodes, label },
             ArrowHeadVisual(heads),
             ArrowLabelVisual(lbl_ent),
+            ArrowLineVisual(lines),
         ))
-        .id()
+        .id();
+
+    // 註冊銷毀監聽：當箭頭被 despawn 時，自動連帶清理線條、三角形與標籤實體
+    commands.entity(arrow_ent).observe(
+        |despawn: On<Despawn<CanvasArrow>>,
+         mut cmds: Commands,
+         h_q: Query<&ArrowHeadVisual>,
+         l_q: Query<&ArrowLabelVisual>,
+         ln_q: Query<&ArrowLineVisual>| {
+            if let Ok(h) = h_q.get(despawn.entity) {
+                for &e in &h.0 {
+                    safe_despawn(&mut cmds, e);
+                }
+            }
+            if let Ok(l) = l_q.get(despawn.entity) {
+                safe_despawn(&mut cmds, l.0);
+            }
+            if let Ok(ln) = ln_q.get(despawn.entity) {
+                for &e in &ln.0 {
+                    safe_despawn(&mut cmds, e);
+                }
+            }
+        },
+    );
+
+    arrow_ent
 }
 
 pub fn detect_arrow_click(
@@ -111,7 +164,7 @@ pub fn detect_arrow_click(
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform)>,
     arrows: Query<(Entity, &CanvasArrow)>,
-    shapes: Query<(&Transform, &Sprite), With<CanvasShape>>,
+    shapes: Query<(&Transform, &CanvasShape)>,
     mut commands: Commands,
 ) {
     if !arrow_win_q.is_empty() || !shape_win_q.is_empty() {
@@ -128,8 +181,8 @@ pub fn detect_arrow_click(
         let mut loop_idx = 0usize;
         for pair in arrow.nodes.windows(2) {
             let hit = if pair[0].entity == pair[1].entity {
-                shapes.get(pair[0].entity).ok().is_some_and(|(tf, sp)| {
-                    let pts = self_loop_pts(tf, sp, loop_idx);
+                shapes.get(pair[0].entity).ok().is_some_and(|(tf, sh)| {
+                    let pts = self_loop_pts(tf, sh, loop_idx);
                     loop_idx += 1;
                     pts.windows(2)
                         .any(|s| 8.0 >= dist_to_seg(cursor, s[0], s[1]))
@@ -150,14 +203,27 @@ pub fn detect_arrow_click(
         }
     }
 }
-
 pub fn update_and_draw_canvas_arrows(
     mut gizmos: Gizmos,
     mode: Res<CanvasToolMode>,
+    assets: Res<ArrowHeadAssets>,
     editor_q: Query<&ArrowEditorWindow>,
-    arrows: Query<(Entity, &CanvasArrow, &ArrowHeadVisual, &ArrowLabelVisual)>,
-    shapes: Query<(&Transform, &Sprite), With<CanvasShape>>,
-    mut heads: Query<(&mut Transform, &mut Visibility), (Without<CanvasShape>, Without<Text2d>)>,
+    arrows: Query<(
+        Entity,
+        &CanvasArrow,
+        &ArrowHeadVisual,
+        &ArrowLabelVisual,
+        &ArrowLineVisual,
+    )>,
+    shapes: Query<(&Transform, &CanvasShape)>,
+    mut visuals: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial2d<ColorMaterial>,
+        ),
+        (Without<CanvasShape>, Without<Text2d>),
+    >,
     mut labels: Query<
         (&mut Text2d, &mut Transform, &mut Visibility),
         (Without<CanvasShape>, Without<Mesh2d>),
@@ -166,79 +232,103 @@ pub fn update_and_draw_canvas_arrows(
     camera_q: Query<(&Camera, &GlobalTransform)>,
 ) {
     let selected_arrow = editor_q.single().ok().map(|w| w.arrow_entity);
-    let (preview_col, active_col, line_col) = (
-        Color::srgb(0.40, 0.78, 1.0),
-        Color::srgb(1.0, 0.80, 0.20),
-        Color::srgb(0.88, 0.92, 0.98),
-    );
+    let (preview_col, active_col) = (Color::srgb(0.40, 0.78, 1.0), Color::srgb(1.0, 0.80, 0.20));
 
+    // 連線模式下的即時預覽依然使用 Gizmos 繪製在最上層方便操作
     if let CanvasToolMode::ConnectArrow(ref active) = *mode {
         for (i, &ent) in active.iter().enumerate() {
-            if let Ok((tf, sp)) = shapes.get(ent) {
-                let sz = sp.custom_size.unwrap_or(Vec2::new(100.0, 80.0));
+            if let Ok((tf, sh)) = shapes.get(ent) {
                 let pos = tf.translation.truncate();
                 let col = if i + 1 == active.len() {
                     active_col
                 } else {
                     preview_col
                 };
-                gizmos.rect_2d(pos, sz + Vec2::splat(8.0), col);
+                gizmos.rect_2d(pos, sh.size + Vec2::splat(8.0), col);
             }
         }
         let mut loop_idx = 0usize;
         for pair in active.windows(2) {
             if pair[0] == pair[1] {
-                if let Ok((tf, sp)) = shapes.get(pair[0]) {
-                    draw_loop(&mut gizmos, tf, sp, loop_idx, preview_col, false, None);
+                if let Ok((tf, sh)) = shapes.get(pair[0]) {
+                    let pts = self_loop_pts(tf, sh, loop_idx);
+                    for w in pts.windows(2) {
+                        gizmos.line_2d(w[0], w[1], preview_col);
+                    }
                     loop_idx += 1;
                 }
             } else {
                 loop_idx = 0;
                 if let (Ok(a), Ok(b)) = (shapes.get(pair[0]), shapes.get(pair[1])) {
-                    draw_seg(&mut gizmos, a, b, preview_col, false, None);
+                    if let Some((s, e)) = seg_ends(a, b) {
+                        gizmos.line_2d(s, e, preview_col);
+                    }
                 }
             }
         }
         if let (Some(&last), Some(cursor)) = (active.last(), cursor_world(&window_q, &camera_q)) {
-            if let Ok((tf, sp)) = shapes.get(last) {
+            if let Ok((tf, sh)) = shapes.get(last) {
                 let pos = tf.translation.truncate();
                 let dir = cursor - pos;
                 if dir.length_squared() > 1.0 {
-                    let half = sp.custom_size.unwrap_or(Vec2::new(100.0, 80.0)) * 0.5;
-                    gizmos.line_2d(clip_edge(pos, dir, half), cursor, active_col);
+                    gizmos.line_2d(clip_edge(pos, dir, sh.size * 0.5), cursor, active_col);
                     gizmos.circle_2d(cursor, 4.0, active_col);
                 }
             }
         }
     }
 
-    for (arrow_ent, arrow, head_vis, lbl_vis) in &arrows {
+    // 已建立的箭頭使用 Mesh2d 繪製於 Z = 1.0 ~ 3.0，保證位於所有 Shape (Z >= 10.0) 的最底層
+    for (arrow_ent, arrow, head_vis, lbl_vis, line_vis) in &arrows {
         let is_selected = selected_arrow == Some(arrow_ent);
-        let col = if is_selected { active_col } else { line_col };
+        let target_mat = if is_selected {
+            assets.selected_material.clone()
+        } else {
+            assets.material.clone()
+        };
+        let thickness = if is_selected { 3.0 } else { 2.0 };
         let mut loop_idx = 0usize;
         let mut midpoints = Vec::new();
 
-        for (pair, &h_ent) in arrow.nodes.windows(2).zip(head_vis.0.iter()) {
-            let Ok((mut h_tf, mut vis)) = heads.get_mut(h_ent) else {
-                continue;
-            };
+        for (seg_idx, (pair, &h_ent)) in arrow.nodes.windows(2).zip(head_vis.0.iter()).enumerate() {
+            let line_slot = &line_vis.0[seg_idx * 4..(seg_idx + 1) * 4];
+            for &le in line_slot {
+                if let Ok((_, mut lvis, _)) = visuals.get_mut(le) {
+                    *lvis = Visibility::Hidden;
+                }
+            }
+
             if pair[0].entity == pair[1].entity {
                 match shapes.get(pair[0].entity) {
-                    Ok((tf, sp)) => {
-                        let pts = self_loop_pts(tf, sp, loop_idx);
+                    Ok((tf, sh)) => {
+                        let pts = self_loop_pts(tf, sh, loop_idx);
                         midpoints.push(pts[2] + Vec2::new(0.0, 12.0));
-                        draw_loop(
-                            &mut gizmos,
-                            tf,
-                            sp,
-                            loop_idx,
-                            col,
-                            is_selected,
-                            Some((&mut h_tf, &mut vis)),
-                        );
+                        let end_pt = pts[4] + Vec2::Y * 8.0;
+                        let loop_pts = [pts[0], pts[1], pts[2], pts[3], end_pt];
+
+                        for (w_idx, w) in loop_pts.windows(2).enumerate() {
+                            if let Some(&le) = line_slot.get(w_idx) {
+                                if let Ok((mut ltf, mut lvis, mut lmat)) = visuals.get_mut(le) {
+                                    place_line_mesh(&mut ltf, w[0], w[1], thickness, 1.0);
+                                    lmat.0 = target_mat.clone();
+                                    *lvis = Visibility::Inherited;
+                                }
+                            }
+                        }
+
+                        if let Ok((mut h_tf, mut vis, mut hmat)) = visuals.get_mut(h_ent) {
+                            h_tf.translation = pts[4].extend(2.0);
+                            h_tf.rotation = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+                            hmat.0 = target_mat.clone();
+                            *vis = Visibility::Inherited;
+                        }
                         loop_idx += 1;
                     }
-                    Err(_) => *vis = Visibility::Hidden,
+                    Err(_) => {
+                        if let Ok((_, mut vis, _)) = visuals.get_mut(h_ent) {
+                            *vis = Visibility::Hidden;
+                        }
+                    }
                 }
             } else {
                 loop_idx = 0;
@@ -246,17 +336,34 @@ pub fn update_and_draw_canvas_arrows(
                     (Ok(a), Ok(b)) => {
                         if let Some((s, e)) = seg_ends(a, b) {
                             midpoints.push((s + e) * 0.5 + Vec2::new(0.0, 12.0));
+                            let dir = (e - s).normalize_or_zero();
+                            let line_end = e - dir * 8.0;
+
+                            if (line_end - s).dot(dir) > 0.0 {
+                                if let Some(&le) = line_slot.first() {
+                                    if let Ok((mut ltf, mut lvis, mut lmat)) = visuals.get_mut(le) {
+                                        place_line_mesh(&mut ltf, s, line_end, thickness, 1.0);
+                                        lmat.0 = target_mat.clone();
+                                        *lvis = Visibility::Inherited;
+                                    }
+                                }
+                            }
+
+                            if let Ok((mut h_tf, mut vis, mut hmat)) = visuals.get_mut(h_ent) {
+                                h_tf.translation = e.extend(2.0);
+                                h_tf.rotation = Quat::from_rotation_z(dir.y.atan2(dir.x));
+                                hmat.0 = target_mat.clone();
+                                *vis = Visibility::Inherited;
+                            }
+                        } else if let Ok((_, mut vis, _)) = visuals.get_mut(h_ent) {
+                            *vis = Visibility::Hidden;
                         }
-                        draw_seg(
-                            &mut gizmos,
-                            a,
-                            b,
-                            col,
-                            is_selected,
-                            Some((&mut h_tf, &mut vis)),
-                        );
                     }
-                    _ => *vis = Visibility::Hidden,
+                    _ => {
+                        if let Ok((_, mut vis, _)) = visuals.get_mut(h_ent) {
+                            *vis = Visibility::Hidden;
+                        }
+                    }
                 }
             }
         }
@@ -276,6 +383,15 @@ pub fn update_and_draw_canvas_arrows(
     }
 }
 
+fn place_line_mesh(tf: &mut Transform, start: Vec2, end: Vec2, thickness: f32, z: f32) {
+    let delta = end - start;
+    let len = delta.length();
+    let mid = (start + end) * 0.5;
+    tf.translation = mid.extend(z);
+    tf.rotation = Quat::from_rotation_z(delta.y.atan2(delta.x));
+    tf.scale = Vec3::new(len, thickness, 1.0);
+}
+
 fn cursor_world(
     window_q: &Query<&Window, With<PrimaryWindow>>,
     camera_q: &Query<(&Camera, &GlobalTransform)>,
@@ -287,21 +403,20 @@ fn cursor_world(
         .ok()
 }
 
-fn seg_ends(a: (&Transform, &Sprite), b: (&Transform, &Sprite)) -> Option<(Vec2, Vec2)> {
+fn seg_ends(a: (&Transform, &CanvasShape), b: (&Transform, &CanvasShape)) -> Option<(Vec2, Vec2)> {
     let (pa, pb) = (a.0.translation.truncate(), b.0.translation.truncate());
     let dir = pb - pa;
     if 1.0 > dir.length_squared() {
         return None;
     }
-    let ha = a.1.custom_size.unwrap_or(Vec2::new(100.0, 80.0)) * 0.5;
-    let hb = b.1.custom_size.unwrap_or(Vec2::new(100.0, 80.0)) * 0.5;
+    let (ha, hb) = (a.1.size * 0.5, b.1.size * 0.5);
     let (s, e) = (clip_edge(pa, dir, ha), clip_edge(pb, -dir, hb));
     ((e - s).dot(dir) > 0.0).then_some((s, e))
 }
 
-fn self_loop_pts(tf: &Transform, sp: &Sprite, idx: usize) -> [Vec2; 5] {
+fn self_loop_pts(tf: &Transform, sh: &CanvasShape, idx: usize) -> [Vec2; 5] {
     let pos = tf.translation.truncate();
-    let h = sp.custom_size.unwrap_or(Vec2::new(100.0, 80.0)) * 0.5;
+    let h = sh.size * 0.5;
     let exp = 28.0 + (idx as f32) * 16.0;
     let yo = (h.y * 0.45 - (idx as f32) * 12.0).max(-h.y * 0.7);
     let xo = (h.x * 0.35 - (idx as f32) * 12.0).max(-h.x * 0.7);
@@ -321,74 +436,6 @@ fn dist_to_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
         return p.distance(a);
     }
     p.distance(a + ab * ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0))
-}
-
-fn draw_seg(
-    gizmos: &mut Gizmos,
-    a: (&Transform, &Sprite),
-    b: (&Transform, &Sprite),
-    col: Color,
-    hi: bool,
-    head: Option<(&mut Transform, &mut Visibility)>,
-) {
-    let Some((s, e)) = seg_ends(a, b) else {
-        if let Some((_, vis)) = head {
-            *vis = Visibility::Hidden;
-        }
-        return;
-    };
-    let dir = (e - s).normalize_or_zero();
-    let end = if head.is_some() { e - dir * 8.0 } else { e };
-    if (end - s).dot(dir) > 0.0 {
-        gizmos.line_2d(s, end, col);
-        if hi {
-            let p = Vec2::new(-dir.y, dir.x) * 3.0;
-            gizmos.line_2d(s + p, end + p, Color::srgba(1.0, 0.80, 0.20, 0.45));
-            gizmos.line_2d(s - p, end - p, Color::srgba(1.0, 0.80, 0.20, 0.45));
-        }
-    }
-    if let Some((htf, vis)) = head {
-        htf.translation = e.extend(2.0);
-        htf.rotation = Quat::from_rotation_z(dir.y.atan2(dir.x));
-        *vis = Visibility::Inherited;
-    }
-}
-
-fn draw_loop(
-    gizmos: &mut Gizmos,
-    tf: &Transform,
-    sp: &Sprite,
-    idx: usize,
-    col: Color,
-    hi: bool,
-    head: Option<(&mut Transform, &mut Visibility)>,
-) {
-    let [p0, p1, p2, p3, end] = self_loop_pts(tf, sp, idx);
-    let pts = [
-        p0,
-        p1,
-        p2,
-        p3,
-        if head.is_some() {
-            end + Vec2::Y * 8.0
-        } else {
-            end
-        },
-    ];
-    for w in pts.windows(2) {
-        gizmos.line_2d(w[0], w[1], col);
-        if hi {
-            let d = (w[1] - w[0]).normalize_or_zero();
-            let p = Vec2::new(-d.y, d.x) * 3.0;
-            gizmos.line_2d(w[0] + p, w[1] + p, Color::srgba(1.0, 0.80, 0.20, 0.45));
-            gizmos.line_2d(w[0] - p, w[1] - p, Color::srgba(1.0, 0.80, 0.20, 0.45));
-        }
-    }
-    if let Some((htf, vis)) = head {
-        htf.translation = end.extend(2.0);
-        htf.rotation = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
-        *vis = Visibility::Inherited;
-    }
 }
 
 fn clip_edge(center: Vec2, dir: Vec2, half: Vec2) -> Vec2 {

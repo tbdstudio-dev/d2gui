@@ -1,18 +1,15 @@
 pub mod actions;
 
-use bevy::picking::events::PointerClick;
-use bevy::prelude::*;
-use bevy::text::{FontSize, TextLayout};
-use bevy::window::PrimaryWindow;
-use vut::{ButtonShape, HasModifier, SubWindow, SubWindowClosed, UiButton, VutEnvironment, Widget};
-
+use super::safe_despawn;
 use crate::canvas::{CanvasShape, OpenShapeEditorEvent};
 use crate::ime_input::{ImeInputBox, spawn_ime_input};
 use crate::ui::UiRootEntity;
 use crate::windows::arrow_editor_modal::ArrowEditorWindow;
-use actions::{
-    on_cancel_shape, on_delete_shape, on_save_shape, on_select_shape_kind, on_toggle_shape_menu,
-};
+use actions::{on_cancel_shape, on_delete_shape, on_save_shape};
+use bevy::prelude::*;
+use bevy::text::{FontSize, TextLayout};
+use bevy::window::PrimaryWindow;
+use vut::{ButtonShape, HasModifier, SubWindow, SubWindowClosed, UiButton, VutEnvironment, Widget};
 
 pub const D2_SHAPE_KINDS: &[&str] = &[
     "rectangle",
@@ -82,10 +79,14 @@ fn enforce_single_line_shape_label(
         let mut stack = vec![root_ent];
         while let Some(curr) = stack.pop() {
             if let Ok(mut t) = text_q.get_mut(curr) {
-                t.0 = t.0.replace(['\n', '\r'], "");
+                if t.0.contains(['\n', '\r']) {
+                    t.0 = t.0.replace(['\n', '\r'], "");
+                }
             }
             if let Ok(mut s) = span_q.get_mut(curr) {
-                s.0 = s.0.replace(['\n', '\r'], "");
+                if s.0.contains(['\n', '\r']) {
+                    s.0 = s.0.replace(['\n', '\r'], "");
+                }
             }
             if let Ok(kids) = children_q.get(curr) {
                 stack.extend(kids.iter());
@@ -101,7 +102,7 @@ fn on_subwindow_closed_shape(
 ) {
     for msg in reader.read() {
         if q.contains(msg.window) {
-            commands.entity(msg.window).despawn();
+            safe_despawn(&mut commands, msg.window);
         }
     }
 }
@@ -112,11 +113,10 @@ fn cleanup_hidden_shape_window(
 ) {
     for (e, node, vis) in &q {
         if node.display == Display::None || !vis.get() {
-            commands.entity(e).despawn();
+            safe_despawn(&mut commands, e);
         }
     }
 }
-
 fn on_open_shape_editor(
     trigger: On<OpenShapeEditorEvent>,
     mut commands: Commands,
@@ -127,10 +127,10 @@ fn on_open_shape_editor(
     shape_q: Query<&CanvasShape>,
 ) {
     for e in &existing_shape_q {
-        commands.entity(e).despawn();
+        safe_despawn(&mut commands, e);
     }
     for e in &existing_arrow_q {
-        commands.entity(e).despawn();
+        safe_despawn(&mut commands, e);
     }
     let Ok(shape) = shape_q.get(trigger.0) else {
         return;
@@ -177,6 +177,9 @@ fn on_open_shape_editor(
             GlobalZIndex(100),
         ));
         root.commands().queue(move |world: &mut World| {
+            if world.get_entity(win).is_err() {
+                return;
+            }
             if let Some(mut n) = world.get_mut::<Node>(win) {
                 (n.width, n.height, n.min_height, n.max_height, n.overflow) = (
                     Val::Px(win_w),
@@ -186,10 +189,15 @@ fn on_open_shape_editor(
                     Overflow::visible(),
                 );
             }
-            let body_ent = world
+            let Some(body_ent) = world
                 .get::<Children>(win)
                 .and_then(|c| c.get(1).copied().or_else(|| c.last().copied()))
-                .unwrap_or(win);
+            else {
+                return;
+            };
+            if world.get_entity(body_ent).is_err() {
+                return;
+            }
             if let Some(mut bn) = world.get_mut::<Node>(body_ent) {
                 (bn.height, bn.max_height, bn.flex_grow, bn.overflow) = (
                     Val::Px(win_h - 36.0),
@@ -248,6 +256,9 @@ fn on_open_shape_editor(
                         let ent = spawn_ime_input(f, current_label);
                         f.commands().entity(ent).insert(ShapeLabelInput);
                         f.commands().queue(move |w: &mut World| {
+                            if w.get_entity(ent).is_err() {
+                                return;
+                            }
                             if let Some(mut n) = w.get_mut::<Node>(ent) {
                                 (n.height, n.min_height, n.max_height, n.overflow) = (
                                     Val::Px(38.0),

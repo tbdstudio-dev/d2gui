@@ -12,3 +12,14 @@ pub use d2_svg::SvgImgPlugin;
 pub use d2_svg::spawn_d2_svg_window;
 pub use shape_editor_modal::ShapeEditorPlugin;
 pub use toolbar::ToolbarPlugin;
+
+use bevy::ecs::world::EntityWorldMut;
+use bevy::prelude::*;
+
+pub fn safe_despawn(commands: &mut Commands, entity: Entity) {
+    if let Ok(mut ec) = commands.get_entity(entity) {
+        ec.queue_silenced(|entity: EntityWorldMut| {
+            entity.despawn();
+        });
+    }
+}

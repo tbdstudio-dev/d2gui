@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 
-use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, spawn_initial_shapes};
+use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, spawn_initial_canvas};
 use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
 use crate::ui::UiRootEntity;
 use graph_to_code::{
@@ -47,7 +47,7 @@ impl Plugin for D2SourceCodePlugin {
         app.init_resource::<D2SourceState>()
             .add_systems(
                 Startup,
-                init_d2_source_code_window.after(spawn_initial_shapes),
+                init_d2_source_code_window.after(spawn_initial_canvas),
             )
             .add_systems(
                 Update,

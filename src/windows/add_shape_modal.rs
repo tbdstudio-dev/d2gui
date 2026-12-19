@@ -1,5 +1,6 @@
-use crate::canvas::{ShapeSpawnCounter, spawn_draggable_shape};
+use crate::canvas::{DEFAULT_SHAPE_SIZE, ShapeSpawnCounter, spawn_draggable_shape};
 use crate::ime_input::{ImeInputBox, spawn_ime_input};
+use crate::windows::safe_despawn;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
@@ -36,7 +37,7 @@ impl Default for AddShapeDraft {
     fn default() -> Self {
         Self {
             shape_kind_index: 0,
-            default_size: Vec2::new(110.0, 80.0),
+            default_size: DEFAULT_SHAPE_SIZE,
             color_index: 0,
         }
     }
