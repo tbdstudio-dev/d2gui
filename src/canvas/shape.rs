@@ -4,11 +4,12 @@ use bevy::sprite::Anchor;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
 use std::fmt;
-
+mod style;
 use super::CanvasToolMode;
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
 use std::sync::atomic::{AtomicU32, Ordering};
+use style::ShapeStyle;
 
 pub const DEFAULT_SHAPE_SIZE: Vec2 = Vec2::new(130.0, 90.0);
 
@@ -27,6 +28,8 @@ pub struct CanvasShape {
     pub label: String,
     pub kind: String,
     pub size: Vec2,
+    pub icon: Option<String>,
+    pub style: ShapeStyle,
 }
 
 #[derive(Component)]
@@ -54,11 +57,30 @@ pub fn setup_shape_assets(
 impl fmt::Display for CanvasShape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let escaped = self.label.replace('"', "\\\"");
-        if self.kind.is_empty() || self.kind == "rectangle" {
-            write!(f, "{}: \"{}\"", self.id, escaped)
-        } else {
-            write!(f, "{}: \"{}\" {{ shape: {} }}", self.id, escaped, self.kind)
+        let has_custom_kind = !self.kind.is_empty() && self.kind != "rectangle";
+        let has_icon = self.icon.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let has_style = !self.style.is_empty();
+
+        if !has_custom_kind && !has_icon && !has_style {
+            return write!(f, "{}: \"{}\"", self.id, escaped);
         }
+
+        if has_custom_kind && !has_icon && !has_style {
+            return write!(f, "{}: \"{}\" {{ shape: {} }}", self.id, escaped, self.kind);
+        }
+
+        writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
+        if has_custom_kind {
+            writeln!(f, "  shape: {}", self.kind)?;
+        }
+        if let Some(ref icon_url) = self.icon {
+            let trimmed = icon_url.trim();
+            if !trimmed.is_empty() {
+                writeln!(f, "  icon: {:?}", trimmed)?;
+            }
+        }
+        self.style.write_d2_fields(f, "  ")?;
+        write!(f, "}}")
     }
 }
 
@@ -110,6 +132,8 @@ pub fn spawn_draggable_shape(
                 label: label_str.clone(),
                 kind: kind.into(),
                 size,
+                icon: None,
+                style: ShapeStyle::default(),
             },
             Sprite {
                 color: Color::NONE,
@@ -146,7 +170,6 @@ pub fn spawn_draggable_shape(
         let body_left_x = -size.x * 0.5 + 10.0;
 
         world.commands().entity(ent).with_children(|parent| {
-            // 1. 外框層 (-0.1)
             parent.spawn((
                 Mesh2d(unit_rect.clone()),
                 MeshMaterial2d(border_mat.clone()),
@@ -158,7 +181,6 @@ pub fn spawn_draggable_shape(
                 Pickable::IGNORE,
             ));
 
-            // 2. 卡片主體底色 (0.0)
             parent.spawn((
                 Mesh2d(unit_rect.clone()),
                 MeshMaterial2d(body_mat),
@@ -166,7 +188,6 @@ pub fn spawn_draggable_shape(
                 Pickable::IGNORE,
             ));
 
-            // 3. 頂部標題列色塊 (+0.1)
             parent.spawn((
                 Mesh2d(unit_rect.clone()),
                 MeshMaterial2d(header_mat),
@@ -175,7 +196,6 @@ pub fn spawn_draggable_shape(
                 Pickable::IGNORE,
             ));
 
-            // 4. 中間水平分隔線 (+0.2)
             parent.spawn((
                 Mesh2d(unit_rect),
                 MeshMaterial2d(border_mat),
@@ -183,7 +203,6 @@ pub fn spawn_draggable_shape(
                 Pickable::IGNORE,
             ));
 
-            // 5. 標題列文字 (+0.3)
             parent.spawn((
                 ShapeTitleText,
                 Text2d::new(label_str),
@@ -196,7 +215,6 @@ pub fn spawn_draggable_shape(
                 Pickable::IGNORE,
             ));
 
-            // 6. 下方內容區文字 (+0.3)
             parent.spawn((
                 Text2d::new(format!("+ id: {id_str}")),
                 TextFont {
@@ -213,6 +231,7 @@ pub fn spawn_draggable_shape(
 
     ent
 }
+
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,
     mode: Res<CanvasToolMode>,
