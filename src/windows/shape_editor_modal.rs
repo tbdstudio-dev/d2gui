@@ -3,6 +3,7 @@ use bevy::picking::events::PointerDrag;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
+use vut::widgets::slider::{SliderFill, SliderThumb, SliderValueText};
 use vut::{
     BodyText, ColorPicker, ColorPickerState, GlassSurface, HasModifier, Slider, SliderState,
     ThemedStyle, ToggleSwitch, ToggleSwitchState, UiButton, VutEnvironment, Widget,
@@ -45,18 +46,22 @@ const SHAPE_KINDS: &[&str] = &[
 #[derive(Component)]
 pub struct ShapeEditorWindow {
     pub shape_entity: Entity,
-    pub label_input: Entity,
-    pub icon_input: Entity,
-    pub selected_kind: String,
-    pub fill_toggle: Entity,
-    pub fill_picker: Entity,
-    pub stroke_toggle: Entity,
-    pub stroke_picker: Entity,
-    pub stroke_width_slider: Entity,
-    pub stroke_dash_slider: Entity,
-    pub radius_slider: Entity,
-    pub shadow_toggle: Entity,
-    pub three_d_toggle: Entity,
+    pub backup: CanvasShape,
+}
+
+#[derive(Component, Clone, Copy)]
+enum EditorField {
+    Label,
+    Icon,
+    FillToggle,
+    FillPicker,
+    StrokeToggle,
+    StrokePicker,
+    StrokeWidthSlider,
+    StrokeDashSlider,
+    RadiusSlider,
+    ShadowToggle,
+    ThreeDToggle,
 }
 
 #[derive(Component)]
@@ -70,6 +75,7 @@ struct SaveShapeEditorEvent;
 
 #[derive(Event)]
 struct CancelShapeEditorEvent;
+
 pub struct ShapeEditorPlugin;
 
 impl Plugin for ShapeEditorPlugin {
@@ -79,36 +85,22 @@ impl Plugin for ShapeEditorPlugin {
             .add_observer(on_cancel_shape_editor)
             .add_systems(
                 Update,
-                (scroll_shape_editor_body, sync_shape_editor_readouts),
+                (
+                    scroll_shape_editor_body,
+                    sync_shape_editor_readouts,
+                    sync_editor_to_canvas_shape,
+                ),
             );
     }
 }
-
-use vut::widgets::slider::{SliderFill, SliderThumb, SliderValueText};
-
 fn sync_shape_editor_readouts(
-    ed_q: Query<&ShapeEditorWindow>,
-    slider_q: Query<&SliderState, Changed<SliderState>>,
+    slider_q: Query<(Entity, &SliderState), Changed<SliderState>>,
     children_q: Query<&Children>,
     mut text_q: Query<&mut Text, With<SliderValueText>>,
     mut fill_q: Query<&mut Node, (With<SliderFill>, Without<SliderThumb>)>,
     mut thumb_q: Query<&mut Node, (With<SliderThumb>, Without<SliderFill>)>,
 ) {
-    let Ok(ed) = ed_q.single() else {
-        return;
-    };
-
-    let sliders = [
-        ed.stroke_width_slider,
-        ed.stroke_dash_slider,
-        ed.radius_slider,
-    ];
-
-    for slider_ent in sliders {
-        let Ok(state) = slider_q.get(slider_ent) else {
-            continue;
-        };
-
+    for (slider_ent, state) in &slider_q {
         let span = (state.max - state.min).max(f32::EPSILON);
         let ratio = ((state.current - state.min) / span).clamp(0.0, 1.0);
         let pct = ratio * 100.0;
@@ -218,6 +210,100 @@ fn on_open_shape_editor(
     };
 
     let env = VutEnvironment::default();
+    let backup = shape.clone();
+    let win_w = 420.0_f32;
+    let (center_x, top_y, max_win_h) = if let Ok(win) = window_q.single() {
+        (
+            ((win.width() - win_w) * 0.5).max(16.0),
+            60.0_f32,
+            (win.height() - 80.0).max(420.0),
+        )
+    } else {
+        (450.0, 60.0, 920.0)
+    };
+
+    commands.entity(ui_root.0).with_children(|root| {
+        root.spawn((
+            ShapeEditorWindow {
+                shape_entity: shape_ent,
+                backup,
+            },
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(center_x),
+                top: Val::Px(top_y),
+                width: Val::Px(win_w),
+                height: Val::Auto,
+                max_height: Val::Px(max_win_h),
+                padding: UiRect::all(Val::Px(16.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(12.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                ..default()
+            },
+            ThemedStyle::glass(3),
+            GlassSurface::frosted(3),
+            ZIndex(30),
+        ))
+        .with_children(|win| {
+            spawn_editor_header(win, &env, &shape.id);
+            spawn_editor_body(win, &env, shape);
+            spawn_editor_footer(win, &env);
+        });
+    });
+}
+
+fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment, shape_id: &str) {
+    win.spawn(Node {
+        width: Val::Percent(100.0),
+        padding: UiRect::vertical(Val::Px(4.0)),
+        flex_shrink: 0.0,
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .observe(
+        |mut drag: On<PointerDrag>,
+         window_q: Query<&Window, With<PrimaryWindow>>,
+         mut win_q: Query<(&mut Node, &ComputedNode), With<ShapeEditorWindow>>| {
+            drag.propagate(false);
+            let Ok((mut node, computed)) = win_q.single_mut() else {
+                return;
+            };
+            let (max_x, max_y) = if let Ok(w) = window_q.single() {
+                let inv = computed.inverse_scale_factor();
+                let w_px = computed.size().x * inv;
+                ((w.width() - w_px).max(0.0), (w.height() - 48.0).max(0.0))
+            } else {
+                (1600.0, 900.0)
+            };
+            if let Val::Px(x) = node.left {
+                node.left = Val::Px((x + drag.delta.x).clamp(0.0, max_x));
+            }
+            if let Val::Px(y) = node.top {
+                node.top = Val::Px((y + drag.delta.y).clamp(0.0, max_y));
+            }
+        },
+    )
+    .with_children(|header| {
+        header.spawn((
+            Text::new(format!("Edit Shape: {shape_id}")),
+            TextFont {
+                font_size: FontSize::Px(16.0),
+                ..default()
+            },
+            ThemedStyle::text(TextRole::Title, vut::InkRole::OnSurface),
+            Pickable::IGNORE,
+        ));
+
+        UiButton::ghost("×")
+            .on_click(|cmds| cmds.trigger(CancelShapeEditorEvent))
+            .spawn(header, env);
+    });
+}
+fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, shape: &CanvasShape) {
     let initial_label = shape.label.clone();
     let initial_icon = shape.icon.clone().unwrap_or_default();
     let initial_kind = if shape.kind.is_empty() {
@@ -226,253 +312,292 @@ fn on_open_shape_editor(
         shape.kind.clone()
     };
 
-    let has_fill = shape.style.fill.is_some();
     let init_fill_oklch = parse_hex_to_oklch(
         shape.style.fill.as_deref(),
         OklchColor::new(0.65, 0.18, 255.0),
     );
-    let has_stroke = shape.style.stroke.is_some();
     let init_stroke_oklch = parse_hex_to_oklch(
         shape.style.stroke.as_deref(),
         OklchColor::new(0.70, 0.16, 205.0),
     );
-    let init_stroke_w = f32::from(shape.style.stroke_width.unwrap_or(0));
-    let init_stroke_dash = f32::from(shape.style.stroke_dash.unwrap_or(0));
-    let init_radius = f32::from(shape.style.border_radius.unwrap_or(0));
-    let init_shadow = shape.style.shadow;
-    let init_three_d = shape.style.three_d;
 
-    let win_w = 420.0_f32;
-    let max_win_h = if let Ok(win) = window_q.single() {
-        (win.height() - 80.0).max(420.0)
-    } else {
-        920.0
-    };
-    let (center_x, top_y) = if let Ok(win) = window_q.single() {
-        (((win.width() - win_w) * 0.5).max(16.0), 60.0_f32)
-    } else {
-        (450.0, 60.0)
-    };
+    let body_ent = win
+        .spawn((
+            ShapeEditorScrollBody,
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 1.0,
+                padding: UiRect::horizontal(Val::Px(4.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            ScrollPosition::default(),
+        ))
+        .with_children(|body| {
+            BodyText::muted("Label").spawn(body, env);
+            let lbl = spawn_ime_input(body, initial_label);
+            body.commands().entity(lbl).insert(EditorField::Label);
 
-    commands.entity(ui_root.0).with_children(|root| {
-        let mut label_input = Entity::PLACEHOLDER;
-        let mut icon_input = Entity::PLACEHOLDER;
-        let mut fill_toggle = Entity::PLACEHOLDER;
-        let mut fill_picker = Entity::PLACEHOLDER;
-        let mut stroke_toggle = Entity::PLACEHOLDER;
-        let mut stroke_picker = Entity::PLACEHOLDER;
-        let mut stroke_width_slider = Entity::PLACEHOLDER;
-        let mut stroke_dash_slider = Entity::PLACEHOLDER;
-        let mut radius_slider = Entity::PLACEHOLDER;
-        let mut shadow_toggle = Entity::PLACEHOLDER;
-        let mut three_d_toggle = Entity::PLACEHOLDER;
-
-        let win_ent = root
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(center_x),
-                    top: Val::Px(top_y),
-                    width: Val::Px(win_w),
-                    height: Val::Auto,
-                    max_height: Val::Px(max_win_h),
-                    padding: UiRect::all(Val::Px(16.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    border_radius: BorderRadius::all(Val::Px(12.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(10.0),
-                    ..default()
-                },
-                ThemedStyle::glass(3),
-                GlassSurface::frosted(3),
-                ZIndex(30),
-            ))
-            .with_children(|win| {
-                win.spawn(Node {
-                    width: Val::Percent(100.0),
-                    flex_shrink: 0.0,
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|header| {
-                    header.spawn((
-                        Text::new(format!("Edit Shape: {}", shape.id)),
-                        TextFont {
-                            font_size: FontSize::Px(16.0),
-                            ..default()
-                        },
-                        ThemedStyle::text(TextRole::Title, vut::InkRole::OnSurface),
-                    ));
-
-                    UiButton::ghost("×")
-                        .on_click(|cmds| cmds.trigger(CancelShapeEditorEvent))
-                        .spawn(header, &env);
-                });
-
-                let body_ent = win
-                    .spawn((
-                        ShapeEditorScrollBody,
-                        Node {
-                            width: Val::Percent(100.0),
-                            flex_shrink: 1.0,
-                            padding: UiRect::horizontal(Val::Px(4.0)),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(10.0),
-                            overflow: Overflow::scroll_y(),
-                            ..default()
-                        },
-                        ScrollPosition::default(),
-                    ))
-                    .with_children(|body| {
-                        BodyText::muted("Label").spawn(body, &env);
-                        label_input = spawn_ime_input(body, initial_label);
-
-                        BodyText::muted("Shape Type").spawn(body, &env);
-                        let init_k = initial_kind.clone();
-                        spawn_dropdown(
-                            body,
-                            &env,
-                            init_k,
-                            360.0,
-                            360.0,
-                            Some(220.0),
-                            ShapeKindDropdownLabel,
-                            move |menu| {
-                                for &kind in SHAPE_KINDS {
-                                    spawn_dropdown_option(menu, kind, move |cmds| {
-                                        cmds.queue(move |world: &mut World| {
-                                            if let Some(mut ed) = world
-                                                .query::<&mut ShapeEditorWindow>()
-                                                .iter_mut(world)
-                                                .next()
-                                            {
-                                                ed.selected_kind = kind.to_string();
-                                            }
-                                            if let Some(mut txt) = world
-                                                .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
-                                                .iter_mut(world)
-                                                .next()
-                                            {
-                                                txt.0 = kind.to_string();
-                                            }
-                                        });
-                                    });
+            BodyText::muted("Shape Type").spawn(body, env);
+            spawn_dropdown(
+                body,
+                env,
+                initial_kind,
+                360.0,
+                360.0,
+                Some(220.0),
+                ShapeKindDropdownLabel,
+                move |menu| {
+                    for &kind in SHAPE_KINDS {
+                        spawn_dropdown_option(menu, kind, move |cmds| {
+                            cmds.queue(move |world: &mut World| {
+                                let target = world
+                                    .query::<&ShapeEditorWindow>()
+                                    .iter(world)
+                                    .next()
+                                    .map(|w| w.shape_entity);
+                                if let Some(ent) = target {
+                                    if let Some(mut sh) = world.get_mut::<CanvasShape>(ent) {
+                                        sh.kind = kind.to_string();
+                                        sh.style.sanitize_for_kind(kind);
+                                    }
                                 }
-                            },
-                        );
-
-                        BodyText::muted("Icon URL (optional)").spawn(body, &env);
-                        icon_input = spawn_ime_input(body, initial_icon);
-
-                        fill_toggle = ToggleSwitch::new("Custom Fill (style.fill)")
-                            .start_on(has_fill)
-                            .full_width(true)
-                            .spawn(body, &env);
-                        fill_picker = ColorPicker::new("Fill Palette", init_fill_oklch)
-                            .spawn(body, &env);
-
-                        stroke_toggle = ToggleSwitch::new("Custom Stroke (style.stroke)")
-                            .start_on(has_stroke)
-                            .full_width(true)
-                            .spawn(body, &env);
-                        stroke_picker = ColorPicker::new("Stroke Palette", init_stroke_oklch)
-                            .spawn(body, &env);
-
-                        stroke_width_slider = Slider::new("Stroke Width")
-                            .min(0.0)
-                            .max(8.0)
-                            .initial_value(init_stroke_w)
-                            .decimals(0)
-                            .with_label(true)
-                            .with_value_readout(true)
-                            .width(Val::Percent(100.0))
-                            .spawn(body, &env);
-
-                        stroke_dash_slider = Slider::new("Stroke Dash")
-                            .min(0.0)
-                            .max(10.0)
-                            .initial_value(init_stroke_dash)
-                            .decimals(0)
-                            .with_label(true)
-                            .with_value_readout(true)
-                            .width(Val::Percent(100.0))
-                            .spawn(body, &env);
-
-                        radius_slider = Slider::new("Border Radius")
-                            .min(0.0)
-                            .max(32.0)
-                            .initial_value(init_radius)
-                            .decimals(0)
-                            .with_label(true)
-                            .with_value_readout(true)
-                            .width(Val::Percent(100.0))
-                            .spawn(body, &env);
-
-                        shadow_toggle = ToggleSwitch::new("Shadow (style.shadow)")
-                            .start_on(init_shadow)
-                            .full_width(true)
-                            .spawn(body, &env);
-
-                        three_d_toggle = ToggleSwitch::new("3D Box (rectangle / square only)")
-                            .start_on(init_three_d)
-                            .full_width(true)
-                            .spawn(body, &env);
-                    })
-                    .id();
-                win.commands().queue(move |world: &mut World| {
-                    let children: Vec<Entity> = world
-                        .get::<Children>(body_ent)
-                        .map(|c| c.iter().collect())
-                        .unwrap_or_default();
-                    for child in children {
-                        if let Some(mut node) = world.get_mut::<Node>(child) {
-                            node.flex_shrink = 0.0;
-                        }
+                                if let Some(mut txt) = world
+                                    .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
+                                    .iter_mut(world)
+                                    .next()
+                                {
+                                    txt.0 = kind.to_string();
+                                }
+                                sync_d2_code_in_world(world);
+                            });
+                        });
                     }
-                });
+                },
+            );
 
-                win.spawn(Node {
-                    width: Val::Percent(100.0),
-                    flex_shrink: 0.0,
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::End,
-                    column_gap: Val::Px(8.0),
-                    ..default()
-                })
-                .with_children(|footer| {
-                    UiButton::outline("Cancel")
-                        .on_click(|cmds| cmds.trigger(CancelShapeEditorEvent))
-                        .spawn(footer, &env);
+            BodyText::muted("Icon URL (optional)").spawn(body, env);
+            let ic = spawn_ime_input(body, initial_icon);
+            body.commands().entity(ic).insert(EditorField::Icon);
 
-                    UiButton::solid("Save")
-                        .on_click(|cmds| cmds.trigger(SaveShapeEditorEvent))
-                        .spawn(footer, &env);
-                });
-            })
-            .id();
+            let ft = ToggleSwitch::new("Custom Fill (style.fill)")
+                .start_on(shape.style.fill.is_some())
+                .full_width(true)
+                .spawn(body, env);
+            body.commands().entity(ft).insert(EditorField::FillToggle);
 
-        root.commands().entity(win_ent).insert(ShapeEditorWindow {
-            shape_entity: shape_ent,
-            label_input,
-            icon_input,
-            selected_kind: initial_kind,
-            fill_toggle,
-            fill_picker,
-            stroke_toggle,
-            stroke_picker,
-            stroke_width_slider,
-            stroke_dash_slider,
-            radius_slider,
-            shadow_toggle,
-            three_d_toggle,
-        });
+            let fp = ColorPicker::new("Fill Palette", init_fill_oklch).spawn(body, env);
+            body.commands().entity(fp).insert(EditorField::FillPicker);
+
+            let st = ToggleSwitch::new("Custom Stroke (style.stroke)")
+                .start_on(shape.style.stroke.is_some())
+                .full_width(true)
+                .spawn(body, env);
+            body.commands().entity(st).insert(EditorField::StrokeToggle);
+
+            let sp = ColorPicker::new("Stroke Palette", init_stroke_oklch).spawn(body, env);
+            body.commands().entity(sp).insert(EditorField::StrokePicker);
+
+            let sw = spawn_editor_slider(
+                body,
+                env,
+                "Stroke Width",
+                8.0,
+                f32::from(shape.style.stroke_width.unwrap_or(0)),
+            );
+            body.commands()
+                .entity(sw)
+                .insert(EditorField::StrokeWidthSlider);
+
+            let sd = spawn_editor_slider(
+                body,
+                env,
+                "Stroke Dash",
+                10.0,
+                f32::from(shape.style.stroke_dash.unwrap_or(0)),
+            );
+            body.commands()
+                .entity(sd)
+                .insert(EditorField::StrokeDashSlider);
+
+            let br = spawn_editor_slider(
+                body,
+                env,
+                "Border Radius",
+                32.0,
+                f32::from(shape.style.border_radius.unwrap_or(0)),
+            );
+            body.commands().entity(br).insert(EditorField::RadiusSlider);
+
+            let sh_t = ToggleSwitch::new("Shadow (style.shadow)")
+                .start_on(shape.style.shadow)
+                .full_width(true)
+                .spawn(body, env);
+            body.commands()
+                .entity(sh_t)
+                .insert(EditorField::ShadowToggle);
+
+            let td_t = ToggleSwitch::new("3D Box (rectangle / square only)")
+                .start_on(shape.style.three_d)
+                .full_width(true)
+                .spawn(body, env);
+            body.commands()
+                .entity(td_t)
+                .insert(EditorField::ThreeDToggle);
+        })
+        .id();
+
+    win.commands().queue(move |world: &mut World| {
+        let children: Vec<Entity> = world
+            .get::<Children>(body_ent)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
+        for child in children {
+            if let Some(mut node) = world.get_mut::<Node>(child) {
+                node.flex_shrink = 0.0;
+            }
+        }
     });
 }
 
-fn on_cancel_shape_editor(
-    _trigger: On<CancelShapeEditorEvent>,
+fn spawn_editor_slider(
+    body: &mut ChildSpawnerCommands,
+    env: &VutEnvironment,
+    label: &str,
+    max: f32,
+    initial: f32,
+) -> Entity {
+    Slider::new(label)
+        .min(0.0)
+        .max(max)
+        .initial_value(initial)
+        .decimals(0)
+        .with_label(true)
+        .with_value_readout(true)
+        .width(Val::Percent(100.0))
+        .spawn(body, env)
+}
+
+fn spawn_editor_footer(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
+    win.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_shrink: 0.0,
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::End,
+        column_gap: Val::Px(8.0),
+        ..default()
+    })
+    .with_children(|footer| {
+        UiButton::outline("Cancel")
+            .on_click(|cmds| cmds.trigger(CancelShapeEditorEvent))
+            .spawn(footer, env);
+
+        UiButton::solid("Save")
+            .on_click(|cmds| cmds.trigger(SaveShapeEditorEvent))
+            .spawn(footer, env);
+    });
+}
+fn sync_editor_to_canvas_shape(
+    mut commands: Commands,
+    ed_q: Query<&ShapeEditorWindow>,
+    fields_q: Query<(
+        &EditorField,
+        Option<&ImeInputBox>,
+        Option<&ToggleSwitchState>,
+        Option<&ColorPickerState>,
+        Option<&SliderState>,
+    )>,
+    mut shapes: Query<(&mut CanvasShape, &Children)>,
+    mut title_q: Query<&mut Text2d, With<ShapeTitleText>>,
+) {
+    let Ok(ed) = ed_q.single() else {
+        return;
+    };
+    let Ok((mut shape, children)) = shapes.get_mut(ed.shape_entity) else {
+        return;
+    };
+
+    let before = shape.clone();
+    let mut fill_on = false;
+    let mut fill_hex = None;
+    let mut stroke_on = false;
+    let mut stroke_hex = None;
+
+    for (field, input, toggle, color, slider) in &fields_q {
+        match field {
+            EditorField::Label => {
+                if let Some(b) = input {
+                    let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
+                    if !trimmed.is_empty() {
+                        shape.label = trimmed;
+                    }
+                }
+            }
+            EditorField::Icon => {
+                if let Some(b) = input {
+                    let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
+                    shape.icon = (!trimmed.is_empty()).then_some(trimmed);
+                }
+            }
+            EditorField::FillToggle => fill_on = toggle.is_some_and(|t| t.is_on),
+            EditorField::FillPicker => {
+                fill_hex = color.map(|c| c.color.to_rgba().to_hex_string());
+            }
+            EditorField::StrokeToggle => stroke_on = toggle.is_some_and(|t| t.is_on),
+            EditorField::StrokePicker => {
+                stroke_hex = color.map(|c| c.color.to_rgba().to_hex_string());
+            }
+            EditorField::StrokeWidthSlider => {
+                if let Some(s) = slider {
+                    let v = s.current.round() as u8;
+                    shape.style.stroke_width = (v > 0).then_some(v);
+                }
+            }
+            EditorField::StrokeDashSlider => {
+                if let Some(s) = slider {
+                    let v = s.current.round() as u8;
+                    shape.style.stroke_dash = (v > 0).then_some(v);
+                }
+            }
+            EditorField::RadiusSlider => {
+                if let Some(s) = slider {
+                    let v = s.current.round() as u8;
+                    shape.style.border_radius = (v > 0).then_some(v);
+                }
+            }
+            EditorField::ShadowToggle => {
+                shape.style.shadow = toggle.is_some_and(|t| t.is_on);
+            }
+            EditorField::ThreeDToggle => {
+                shape.style.three_d = toggle.is_some_and(|t| t.is_on);
+            }
+        }
+    }
+
+    shape.style.fill = if fill_on { fill_hex } else { None };
+    shape.style.stroke = if stroke_on { stroke_hex } else { None };
+    let kind_copy = shape.kind.clone();
+    shape.style.sanitize_for_kind(&kind_copy);
+
+    let changed = shape.label != before.label
+        || shape.kind != before.kind
+        || shape.icon != before.icon
+        || shape.style != before.style;
+
+    if changed {
+        for &child in children {
+            if let Ok(mut t2d) = title_q.get_mut(child) {
+                t2d.0 = shape.label.clone();
+            }
+        }
+        commands.queue(sync_d2_code_in_world);
+    }
+}
+
+fn on_save_shape_editor(
+    _trigger: On<SaveShapeEditorEvent>,
     mut commands: Commands,
     ed_q: Query<Entity, With<ShapeEditorWindow>>,
     mut portal_q: Query<(&mut Node, &DropdownPortal)>,
@@ -483,116 +608,59 @@ fn on_cancel_shape_editor(
     }
 }
 
-fn on_save_shape_editor(
-    _trigger: On<SaveShapeEditorEvent>,
+fn on_cancel_shape_editor(
+    _trigger: On<CancelShapeEditorEvent>,
     mut commands: Commands,
     ed_q: Query<(Entity, &ShapeEditorWindow)>,
-    input_q: Query<&ImeInputBox, Without<D2SourceCodeTextArea>>,
-    toggle_q: Query<&ToggleSwitchState>,
-    color_q: Query<&ColorPickerState>,
-    slider_q: Query<&SliderState>,
     mut shapes: Query<(&mut CanvasShape, &Children)>,
     mut title_q: Query<&mut Text2d, With<ShapeTitleText>>,
     mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
     close_all_dropdowns(&mut portal_q, None);
-
-    let Ok((win_ent, ed)) = ed_q.single() else {
-        return;
-    };
-
-    if let Ok((mut shape, children)) = shapes.get_mut(ed.shape_entity) {
-        if let Ok(input) = input_q.get(ed.label_input) {
-            let trimmed = input.value.trim();
-            if !trimmed.is_empty() {
-                shape.label = trimmed.to_string();
-                for &child in children {
-                    if let Ok(mut t2d) = title_q.get_mut(child) {
-                        t2d.0 = shape.label.clone();
-                    }
+    for (win_ent, ed) in &ed_q {
+        if let Ok((mut shape, children)) = shapes.get_mut(ed.shape_entity) {
+            *shape = ed.backup.clone();
+            for &child in children {
+                if let Ok(mut t2d) = title_q.get_mut(child) {
+                    t2d.0 = shape.label.clone();
                 }
             }
         }
+        safe_despawn(&mut commands, win_ent);
+    }
+    commands.queue(sync_d2_code_in_world);
+}
 
-        shape.kind = ed.selected_kind.clone();
+fn sync_d2_code_in_world(world: &mut World) {
+    let new_code = {
+        let mut dirs_q = world.query::<&CanvasDirection>();
+        let mut vars_q = world.query::<&CanvasVars>();
+        let mut shapes_q = world.query::<&CanvasShape>();
+        let mut arrows_q = world.query::<&CanvasArrow>();
+        build_d2_source_string(
+            &dirs_q.query(world),
+            &vars_q.query(world),
+            &shapes_q.query(world),
+            &arrows_q.query(world),
+        )
+    };
 
-        if let Ok(icon_box) = input_q.get(ed.icon_input) {
-            let trimmed = icon_box.value.trim();
-            shape.icon = if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            };
+    if let Some(mut state) = world.get_resource_mut::<D2SourceState>() {
+        if state.code == new_code {
+            return;
         }
-
-        let fill_enabled = toggle_q.get(ed.fill_toggle).is_ok_and(|s| s.is_on);
-        shape.style.fill = if fill_enabled {
-            color_q
-                .get(ed.fill_picker)
-                .ok()
-                .map(|c| c.color.to_rgba().to_hex_string())
-        } else {
-            None
-        };
-
-        let stroke_enabled = toggle_q.get(ed.stroke_toggle).is_ok_and(|s| s.is_on);
-        shape.style.stroke = if stroke_enabled {
-            color_q
-                .get(ed.stroke_picker)
-                .ok()
-                .map(|c| c.color.to_rgba().to_hex_string())
-        } else {
-            None
-        };
-
-        shape.style.stroke_width = slider_q.get(ed.stroke_width_slider).ok().and_then(|s| {
-            let v = s.current.round() as u8;
-            (v > 0).then_some(v)
-        });
-        shape.style.stroke_dash = slider_q.get(ed.stroke_dash_slider).ok().and_then(|s| {
-            let v = s.current.round() as u8;
-            (v > 0).then_some(v)
-        });
-        shape.style.border_radius = slider_q.get(ed.radius_slider).ok().and_then(|s| {
-            let v = s.current.round() as u8;
-            (v > 0).then_some(v)
-        });
-
-        shape.style.shadow = toggle_q.get(ed.shadow_toggle).is_ok_and(|s| s.is_on);
-        shape.style.three_d = toggle_q.get(ed.three_d_toggle).is_ok_and(|s| s.is_on);
-        shape.style.sanitize_for_kind(&ed.selected_kind);
+        state.code = new_code.clone();
     }
 
-    safe_despawn(&mut commands, win_ent);
-
-    commands.queue(|world: &mut World| {
-        let new_code = {
-            let mut dirs_q = world.query::<&CanvasDirection>();
-            let mut vars_q = world.query::<&CanvasVars>();
-            let mut shapes_q = world.query::<&CanvasShape>();
-            let mut arrows_q = world.query::<&CanvasArrow>();
-            build_d2_source_string(
-                &dirs_q.query(world),
-                &vars_q.query(world),
-                &shapes_q.query(world),
-                &arrows_q.query(world),
-            )
-        };
-
-        if let Some(mut state) = world.get_resource_mut::<D2SourceState>() {
-            state.code = new_code.clone();
+    let mut text_updates = Vec::new();
+    let mut area_q = world.query_filtered::<&mut ImeInputBox, With<D2SourceCodeTextArea>>();
+    for mut area in area_q.iter_mut(world) {
+        area.value = new_code.clone();
+        text_updates.push(area.text_entity);
+    }
+    for text_ent in text_updates {
+        if let Some(mut txt) = world.get_mut::<Text>(text_ent) {
+            txt.0 = new_code.clone();
         }
-
-        let mut text_updates = Vec::new();
-        let mut area_q = world.query_filtered::<&mut ImeInputBox, With<D2SourceCodeTextArea>>();
-        for mut area in area_q.iter_mut(world) {
-            area.value = new_code.clone();
-            text_updates.push(area.text_entity);
-        }
-        for text_ent in text_updates {
-            if let Some(mut txt) = world.get_mut::<Text>(text_ent) {
-                txt.0 = new_code.clone();
-            }
-        }
-    });
+    }
 }
