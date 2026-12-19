@@ -1,6 +1,8 @@
-use bevy::picking::events::{PointerClick, PointerOut, PointerOver};
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::picking::events::{PointerClick, PointerOut, PointerOver, PointerPress};
 use bevy::prelude::*;
 use bevy::text::FontSize;
+use bevy::ui::FocusPolicy;
 
 use super::direction::ToolbarDirectionMenu;
 use super::tooltip::{GlobalTooltipBubble, hide_global_tooltip};
@@ -46,36 +48,34 @@ pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands) {
     spawn_dropdown_tool_button(
         row,
         "dagre",
-        "Select Layout Engine (dagre / elk)",
+        "Select Layout Engine (dagre / elk / tala)",
         ToolbarEngineLabel,
     )
     .insert(ToolbarEngineBtn)
     .observe(on_toggle_engine_dropdown);
 }
-
 pub fn init_toolbar_vars_dropdowns(mut commands: Commands, ui_root: Res<UiRootEntity>) {
-    let themes: [(u32, &str); 6] = [
-        (0, "0 (Neutral Default)"),
-        (1, "1 (Neutral Grey)"),
-        (3, "3 (Flagship Terracotta)"),
-        (100, "100 (Vanilla Nitro Cola)"),
-        (200, "200 (Dark Mauve)"),
-        (300, "300 (Terminal)"),
+    let engines = [
+        D2LayoutEngine::Dagre,
+        D2LayoutEngine::Elk,
+        D2LayoutEngine::Tala,
     ];
 
-    let engines = [D2LayoutEngine::Dagre, D2LayoutEngine::Elk];
-
     commands.entity(ui_root.0).with_children(|root| {
-        // 1. Theme 下拉選單（選 0 時移除 theme-id，非 0 時寫入）
+        // 1. Theme 下拉選單
         root.spawn((
             ToolbarThemeMenu,
+            ScrollPosition::default(),
             Visibility::Hidden,
-            ZIndex(450),
+            GlobalZIndex(900),
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
                 top: Val::Px(0.0),
-                min_width: Val::Px(170.0),
+                min_width: Val::Px(210.0),
+                max_height: Val::Px(260.0),
+                overflow: Overflow::scroll_y(),
                 padding: UiRect::all(Val::Px(4.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(2.0),
@@ -86,9 +86,16 @@ pub fn init_toolbar_vars_dropdowns(mut commands: Commands, ui_root: Res<UiRootEn
             BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
             BackgroundColor(Color::srgb(0.11, 0.13, 0.16)),
         ))
+        .observe(|mut press: On<PointerPress>| {
+            press.propagate(false);
+        })
+        .observe(|mut click: On<PointerClick>| {
+            click.propagate(false);
+        })
         .with_children(|menu| {
-            for (theme_id, display_name) in themes {
-                spawn_dropdown_item(menu, display_name).observe(
+            for theme in crate::canvas::vars::D2_THEMES {
+                let theme_id = theme.id;
+                spawn_dropdown_item(menu, theme.label).observe(
                     move |mut click: On<PointerClick>,
                           mut commands: Commands,
                           vars_q: Query<(Entity, &CanvasVars)>,
@@ -128,7 +135,8 @@ pub fn init_toolbar_vars_dropdowns(mut commands: Commands, ui_root: Res<UiRootEn
         root.spawn((
             ToolbarEngineMenu,
             Visibility::Hidden,
-            ZIndex(450),
+            GlobalZIndex(900),
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -144,6 +152,12 @@ pub fn init_toolbar_vars_dropdowns(mut commands: Commands, ui_root: Res<UiRootEn
             BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.2)),
             BackgroundColor(Color::srgb(0.11, 0.13, 0.16)),
         ))
+        .observe(|mut press: On<PointerPress>| {
+            press.propagate(false);
+        })
+        .observe(|mut click: On<PointerClick>| {
+            click.propagate(false);
+        })
         .with_children(|menu| {
             for engine in engines {
                 let label = engine.as_d2();
@@ -179,10 +193,13 @@ pub fn init_toolbar_vars_dropdowns(mut commands: Commands, ui_root: Res<UiRootEn
         });
     });
 }
+
 fn spawn_dropdown_item<'a>(menu: &'a mut ChildSpawnerCommands, label: &str) -> EntityCommands<'a> {
     let mut item = menu.spawn((
+        FocusPolicy::Block,
         Node {
             width: Val::Percent(100.0),
+            flex_shrink: 0.0,
             padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
             border_radius: BorderRadius::all(Val::Px(4.0)),
             ..default()
@@ -200,6 +217,9 @@ fn spawn_dropdown_item<'a>(menu: &'a mut ChildSpawnerCommands, label: &str) -> E
             TextColor(Color::WHITE),
             Pickable::IGNORE,
         ));
+    })
+    .observe(|mut press: On<PointerPress>| {
+        press.propagate(false);
     })
     .observe(
         |mut over: On<PointerOver>, mut bg_q: Query<&mut BackgroundColor>| {
@@ -259,11 +279,10 @@ fn on_sketch_btn_click(
         }
     }
 }
-
 fn on_toggle_theme_dropdown(
     mut click: On<PointerClick>,
     btn_q: Query<(&UiGlobalTransform, &ComputedNode), With<ToolbarThemeBtn>>,
-    mut menu_q: Query<(&mut Visibility, &mut Node), With<ToolbarThemeMenu>>,
+    mut menu_q: Query<(&mut Visibility, &mut Node, &mut ScrollPosition), With<ToolbarThemeMenu>>,
     mut tip_q: Query<&mut Visibility, (With<GlobalTooltipBubble>, Without<ToolbarThemeMenu>)>,
     mut dir_menu_q: Query<
         &mut Visibility,
@@ -294,7 +313,7 @@ fn on_toggle_theme_dropdown(
         *vis = Visibility::Hidden;
     }
 
-    if let (Ok((transform, computed)), Ok((mut vis, mut node))) =
+    if let (Ok((transform, computed)), Ok((mut vis, mut node, mut scroll))) =
         (btn_q.single(), menu_q.single_mut())
     {
         if *vis == Visibility::Hidden {
@@ -304,6 +323,7 @@ fn on_toggle_theme_dropdown(
 
             node.left = Val::Px((center.x - half_size.x - 14.0).max(0.0));
             node.top = Val::Px(center.y + half_size.y - 14.0 + 6.0);
+            scroll.y = 0.0;
             *vis = Visibility::Inherited;
         } else {
             *vis = Visibility::Hidden;
@@ -360,4 +380,58 @@ fn on_toggle_engine_dropdown(
             *vis = Visibility::Hidden;
         }
     }
+}
+
+pub fn scroll_toolbar_theme_menu(
+    mut wheel_events: MessageReader<MouseWheel>,
+    windows: Query<&Window>,
+    mut menu_q: Query<
+        (
+            &Visibility,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &mut ScrollPosition,
+        ),
+        With<ToolbarThemeMenu>,
+    >,
+) {
+    let mut delta_y = 0.0;
+    for ev in wheel_events.read() {
+        let dy = match ev.unit {
+            MouseScrollUnit::Line => ev.y * 28.0,
+            MouseScrollUnit::Pixel => ev.y,
+        };
+        delta_y -= dy;
+    }
+    if delta_y == 0.0 {
+        return;
+    }
+
+    let Ok((vis, computed, transform, mut scroll)) = menu_q.single_mut() else {
+        return;
+    };
+    if *vis == Visibility::Hidden {
+        return;
+    }
+
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
+
+    let inv_scale = computed.inverse_scale_factor();
+    let center = transform.translation * inv_scale;
+    let half_size = computed.size() * inv_scale * 0.5;
+    let min = center - half_size;
+    let max = center + half_size;
+
+    if cursor_pos.x < min.x || cursor_pos.x > max.x || cursor_pos.y < min.y || cursor_pos.y > max.y
+    {
+        return;
+    }
+
+    let max_scroll = ((computed.content_size().y - computed.size().y) * inv_scale).max(0.0);
+    scroll.y = (scroll.y + delta_y).clamp(0.0, max_scroll);
 }

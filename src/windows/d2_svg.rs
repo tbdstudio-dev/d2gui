@@ -80,7 +80,7 @@ pub fn spawn_d2_svg_window(
         .height(Val::Px(INITIAL_WIN_H))
         .flex_grow(0.0)
         .children((vut! {
-            Column { pad_rem: 0.75, gap_rem: 0.5 }
+        Column { pad_rem: 0.75, gap_rem: 0.5 }
         },))
         .spawn(root, env);
 
@@ -229,10 +229,20 @@ pub fn rebuild_d2_svg_stage(
     svg_str: &str,
 ) {
     let smil_svg = d2_dash_svg_to_smil(svg_str);
+
+    info!("=== SMIL SVG ===\n{smil_svg}");
     let vector = match AnimatedVector::from_svg_str(&smil_svg) {
         Ok(v) => v,
         Err(e) => {
-            warn!("D2 SVG parse failed: {e:?}");
+            let err_str = format!("{e:?}");
+            // 針對 1:2147 印出前後片段方便除錯
+            let pos = 2147usize.min(smil_svg.len());
+            let start = pos.saturating_sub(120);
+            let end = (pos + 120).min(smil_svg.len());
+            warn!(
+                "D2 SVG parse failed: {err_str}\nContext around {pos}: {}",
+                &smil_svg[start..end]
+            );
             return;
         }
     };

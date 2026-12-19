@@ -50,6 +50,7 @@ impl Plugin for ToolbarPlugin {
                     scroll_add_shape_select,
                     update_global_tooltip,
                     sync_connect_tool_btn_visual,
+                    vars::scroll_toolbar_theme_menu,
                 ),
             )
             .add_observer(on_toggle_toolbar_window);

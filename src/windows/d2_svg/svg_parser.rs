@@ -169,6 +169,8 @@ fn fix_element_colors(
         Some("none")
     } else if let Some(c) = resolved_fill {
         Some(c)
+    } else if tag_kind == "path" {
+        Some("none")
     } else if tag_kind != "g"
         && (orig_fill == "#000"
             || orig_fill == "#000000"
@@ -223,6 +225,7 @@ fn fix_element_colors(
 
     out
 }
+
 pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(svg);
     let (css_fills, css_strokes) = parse_d2_css_colors(svg);
@@ -243,20 +246,20 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
         let after = &svg[pos..];
         let body_start = after.find('>').map(|i| i + 1).unwrap_or(0);
         let body = &after[body_start..];
-        let trimmed = body.trim_end();
-        if let Some(without_outer) = trimmed.strip_suffix("</svg>") {
-            let without_outer = without_outer.trim_end();
-            without_outer
+
+        match body.find("</svg>") {
+            Some(end_idx) => body[..end_idx].to_string(),
+            None => body
+                .trim_end()
                 .strip_suffix("</svg>")
-                .unwrap_or(without_outer)
-        } else {
-            trimmed
+                .unwrap_or(body)
+                .to_string(),
         }
     } else {
-        svg
+        svg.to_string()
     };
 
-    let cleaned = strip_tag_block(inner, "style");
+    let cleaned = strip_tag_block(&inner, "style");
     let cleaned = strip_tag_block(&cleaned, "mask");
     let cleaned = strip_tag_block(&cleaned, "pattern");
 
@@ -274,56 +277,45 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     }
     no_mask.push_str(rest);
 
-    let mut groups_done = String::with_capacity(no_mask.len());
-    let mut cur = no_mask.as_str();
-    while let Some(idx) = cur.find("<g ") {
-        groups_done.push_str(&cur[..idx]);
-        let after = &cur[idx..];
-        let Some(gt) = after.find('>') else {
-            groups_done.push_str(after);
-            cur = "";
-            break;
-        };
-        let is_self_closing = after[..gt].ends_with('/');
-        let raw_tag = if is_self_closing {
-            &after[..gt - 1]
-        } else {
-            &after[..gt]
-        };
-        let fixed = fix_element_colors(raw_tag, "g", &css_fills, &css_strokes, default_shape_fill);
-        if is_self_closing {
-            groups_done.push_str(&format!("{fixed}/>"));
-        } else {
-            groups_done.push_str(&format!("{fixed}>"));
+    let mut elements_done = no_mask;
+    for tag_name in ["g", "rect", "circle", "ellipse", "polygon"] {
+        let open_pat = format!("<{tag_name} ");
+        let mut buf = String::with_capacity(elements_done.len());
+        let mut cur = elements_done.as_str();
+        while let Some(idx) = cur.find(&open_pat) {
+            buf.push_str(&cur[..idx]);
+            let after = &cur[idx..];
+            let Some(gt) = after.find('>') else {
+                buf.push_str(after);
+                cur = "";
+                break;
+            };
+            let is_self_closing = after[..gt].ends_with('/');
+            let raw_tag = if is_self_closing {
+                &after[..gt - 1]
+            } else {
+                &after[..gt]
+            };
+            let fixed = fix_element_colors(
+                raw_tag,
+                tag_name,
+                &css_fills,
+                &css_strokes,
+                default_shape_fill,
+            );
+            if is_self_closing {
+                buf.push_str(&format!("{fixed}/>"));
+            } else {
+                buf.push_str(&format!("{fixed}>"));
+            }
+            cur = &after[gt + 1..];
         }
-        cur = &after[gt + 1..];
+        buf.push_str(cur);
+        elements_done = buf;
     }
-    groups_done.push_str(cur);
 
-    let mut rects_done = String::with_capacity(groups_done.len());
-    let mut cur = groups_done.as_str();
-    while let Some(idx) = cur.find("<rect ") {
-        rects_done.push_str(&cur[..idx]);
-        let after = &cur[idx..];
-        let Some(end) = after.find("/>") else {
-            rects_done.push_str(after);
-            cur = "";
-            break;
-        };
-        let fixed = fix_element_colors(
-            &after[..end],
-            "rect",
-            &css_fills,
-            &css_strokes,
-            default_shape_fill,
-        );
-        rects_done.push_str(&format!("{fixed}/>"));
-        cur = &after[end + 2..];
-    }
-    rects_done.push_str(cur);
-
-    let mut paths_done = String::with_capacity(rects_done.len() + 512);
-    let mut cur = rects_done.as_str();
+    let mut paths_done = String::with_capacity(elements_done.len() + 512);
+    let mut cur = elements_done.as_str();
     while let Some(idx) = cur.find("<path ") {
         paths_done.push_str(&cur[..idx]);
         let after = &cur[idx..];
@@ -340,13 +332,54 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
         };
 
         let style = attr_str(raw_tag, "style").unwrap_or("");
-        let tag_fixed = fix_element_colors(
+        let class_attr = attr_str(raw_tag, "class").unwrap_or("");
+        let stroke_val = attr_str(raw_tag, "stroke")
+            .or_else(|| style_val(style, "stroke"))
+            .unwrap_or("");
+        let has_stroke = (!stroke_val.is_empty() && stroke_val != "none")
+            || class_attr
+                .split_whitespace()
+                .any(|c| c.starts_with("stroke-"));
+        let has_fill_class = class_attr
+            .split_whitespace()
+            .any(|c| c.starts_with("fill-"));
+        let d_val = attr_str(raw_tag, "d").unwrap_or("").trim();
+
+        let pts = parse_path_points(d_val);
+        let is_zero_area = pts.len() < 2
+            || pts.windows(2).all(|w| (w[0].x - w[1].x).abs() < 0.01)
+            || pts.windows(2).all(|w| (w[0].y - w[1].y).abs() < 0.01);
+
+        // 1. 刪除空路徑，或「零面積線段且沒有 stroke」的幽靈路徑
+        if d_val.is_empty() || (!has_stroke && (!has_fill_class || is_zero_area)) {
+            if !is_self_closing {
+                if let Some(close_end) = after[gt + 1..].find("</path>") {
+                    cur = &after[gt + 1 + close_end + "</path>".len()..];
+                    continue;
+                }
+            }
+            cur = &after[gt + 1..];
+            continue;
+        }
+
+        let mut tag_fixed = fix_element_colors(
             raw_tag,
             "path",
             &css_fills,
             &css_strokes,
             default_shape_fill,
         );
+
+        // 2. 若是純水平/垂直線段但被填了色，強制改回 fill="none"
+        if is_zero_area {
+            if let Some(f_pos) = tag_fixed.find(r#" fill=""#) {
+                let before = &tag_fixed[..f_pos];
+                let after_f = &tag_fixed[f_pos + r#" fill=""#.len()..];
+                if let Some(q_end) = after_f.find('"') {
+                    tag_fixed = format!(r#"{before} fill="none"{}"#, &after_f[q_end + 1..]);
+                }
+            }
+        }
 
         if let Some(dasharray) = style_val(style, "stroke-dasharray") {
             let clean_dash = dasharray.replace(',', " ");
