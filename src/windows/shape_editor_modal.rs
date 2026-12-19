@@ -37,6 +37,9 @@ const SHAPE_KINDS: &[&str] = &[
     "cloud",
     "page",
     "document",
+    "image",
+    "class",
+    "sql_table",
 ];
 
 #[derive(Component)]

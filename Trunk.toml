@@ -1,0 +1,3 @@
+[[proxy]]
+rewrite = "/d2-icons/"
+backend = "https://icons.d2lang.com/"

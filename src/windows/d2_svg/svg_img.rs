@@ -121,8 +121,20 @@ pub fn spawn_svg_icon_slots(
             .id();
 
         let tx = channel.tx.clone();
-        let url = img.href.clone();
-        let req = ehttp::Request::get(&url);
+        let raw_url = img
+            .href
+            .trim()
+            .trim_end_matches("%22")
+            .trim_matches('"')
+            .to_string();
+
+        #[cfg(target_arch = "wasm32")]
+        let fetch_url = raw_url.replace("https://icons.d2lang.com/", "/d2-icons/");
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let fetch_url = raw_url.clone();
+
+        let req = ehttp::Request::get(&fetch_url);
 
         ehttp::fetch(req, move |res| {
             if let Ok(resp) = res {
@@ -131,17 +143,34 @@ pub fn spawn_svg_icon_slots(
                         target_entity: slot_entity,
                         width,
                         height,
-                        url,
+                        url: raw_url,
                         bytes: resp.bytes,
                     });
                 } else {
-                    warn!("D2 Icon HTTP status ({}): {}", resp.status, url);
+                    warn!("D2 Icon HTTP status ({}): {}", resp.status, fetch_url);
                 }
             } else if let Err(err) = res {
-                warn!("D2 Icon fetch failed ({}): {}", url, err);
+                warn!("D2 Icon fetch failed ({}): {}", fetch_url, err);
             }
         });
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn encode_uri_component(s: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
 }
 
 fn bytes_contain_svg_tag(bytes: &[u8]) -> bool {
