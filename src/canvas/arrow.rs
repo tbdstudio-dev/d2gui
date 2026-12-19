@@ -4,6 +4,7 @@ use bevy::window::PrimaryWindow;
 use std::fmt;
 
 use super::{CanvasShape, CanvasToolMode};
+use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::arrow_editor_modal::ArrowEditorWindow;
 use crate::windows::safe_despawn;
 
@@ -161,6 +162,7 @@ pub fn detect_arrow_click(
     mode: Res<CanvasToolMode>,
     arrow_win_q: Query<(), With<ArrowEditorWindow>>,
     shape_win_q: Query<(), With<crate::windows::shape_editor_modal::ShapeEditorWindow>>,
+    dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform)>,
     arrows: Query<(Entity, &CanvasArrow)>,
@@ -172,6 +174,11 @@ pub fn detect_arrow_click(
     }
     if *mode != CanvasToolMode::SelectAndDrag || !buttons.just_pressed(MouseButton::Left) {
         return;
+    }
+    if let Ok(win) = window_q.single() {
+        if is_cursor_over_dropdown(win, &dropdown_q) {
+            return;
+        }
     }
     let Some(cursor) = cursor_world(&window_q, &camera_q) else {
         return;

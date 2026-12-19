@@ -1,3 +1,5 @@
+pub mod dropdown;
+
 use crate::app::{MainCamera, setup_core};
 use crate::windows::ArrowEditorPlugin;
 use crate::windows::d2_source_code::ToggleD2SourceWindow;
@@ -17,6 +19,7 @@ pub struct WorkspaceUiPlugin;
 impl Plugin for WorkspaceUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
+            dropdown::DropdownPlugin,
             ToolbarPlugin,
             D2SourceCodePlugin,
             SvgImgPlugin,
@@ -29,7 +32,7 @@ impl Plugin for WorkspaceUiPlugin {
 }
 
 pub fn spawn_workspace_ui(mut commands: Commands, camera: Res<MainCamera>) {
-    let env = VutEnvironment::default();
+    let _env = VutEnvironment::default();
 
     let drag_boundary = commands
         .spawn((

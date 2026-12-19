@@ -1,3 +1,4 @@
+use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use bevy::prelude::*;
 use bevy::text::FontSize;
 
@@ -138,10 +139,11 @@ pub fn spawn_ime_input(
     box_entity
 }
 
-/// 1. 透過滑鼠左鍵座標判定是否點在任何 ImeInputBox 內（不受 SubWindow 遮擋影響）
+/// 1. 透過滑鼠左鍵座標判定是否點在任何 ImeInputBox 內（不受 SubWindow 遮擋影響，並防下拉選單穿透）
 fn handle_mouse_focus_click(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window>,
+    dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     box_q: Query<
         (
             Entity,
@@ -160,6 +162,9 @@ fn handle_mouse_focus_click(
     let Ok(window) = windows.single() else {
         return;
     };
+    if is_cursor_over_dropdown(window, &dropdown_q) {
+        return;
+    }
     let Some(cursor_pos) = window.cursor_position() else {
         return;
     };
@@ -192,7 +197,6 @@ fn handle_mouse_focus_click(
 
     active_focus.0 = best_hit.map(|(_, e)| e);
 }
-
 /// 2. 按下 Esc 鍵時解除焦點
 fn unfocus_on_esc(
     mut key_events: MessageReader<bevy::input::keyboard::KeyboardInput>,
@@ -343,6 +347,7 @@ fn handle_fallback_typing(
         }
     }
 }
+
 fn update_cursor_blink(
     time: Res<Time>,
     mut box_q: Query<&mut ImeInputBox>,

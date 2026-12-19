@@ -9,17 +9,18 @@ use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 
 use crate::canvas::{CanvasToolMode, ShapeSpawnCounter};
 use crate::ui::UiRootEntity;
+use crate::ui::dropdown::{DropdownOpened, DropdownPortal, close_all_dropdowns};
 use crate::windows::{
     AddShapeModalOverlay,
     add_shape_modal::{AddShapeDraft, scroll_add_shape_select},
     spawn_add_shape_modal,
 };
-use direction::{ToolbarDirectionMenu, init_toolbar_direction_dropdown, spawn_direction_control};
+use direction::spawn_direction_control;
 use tooltip::{
     GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
     update_global_tooltip,
 };
-use vars::{ToolbarEngineMenu, ToolbarThemeMenu, init_toolbar_vars_dropdowns, spawn_vars_controls};
+use vars::spawn_vars_controls;
 
 #[derive(Component)]
 pub struct ToolbarWindow;
@@ -35,25 +36,22 @@ pub struct ToolbarPlugin;
 impl Plugin for ToolbarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AddShapeDraft>()
-            .add_systems(
-                Startup,
-                (
-                    init_toolbar_window,
-                    init_global_tooltip,
-                    init_toolbar_direction_dropdown,
-                    init_toolbar_vars_dropdowns,
-                ),
-            )
+            .add_systems(Startup, (init_toolbar_window, init_global_tooltip))
             .add_systems(
                 Update,
                 (
                     scroll_add_shape_select,
                     update_global_tooltip,
                     sync_connect_tool_btn_visual,
-                    vars::scroll_toolbar_theme_menu,
                 ),
             )
-            .add_observer(on_toggle_toolbar_window);
+            .add_observer(on_toggle_toolbar_window)
+            .add_observer(
+                |_: On<DropdownOpened>,
+                 mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>| {
+                    hide_global_tooltip(&mut tip_q);
+                },
+            );
     }
 }
 
@@ -77,7 +75,7 @@ pub fn spawn_toolbar_window(
         .absolute()
         .left(Val::Px(24.0))
         .top(Val::Px(76.0))
-        .width(Val::Px(540.0))
+        .width(Val::Px(560.0))
         .height(Val::Px(92.0))
         .flex_grow(0.0)
         .spawn(root, env);
@@ -126,12 +124,11 @@ pub fn spawn_toolbar_window(
                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
                 ));
 
-                spawn_direction_control(row);
-                spawn_vars_controls(row);
+                spawn_direction_control(row, env);
+                spawn_vars_controls(row, env);
             });
         });
 }
-
 pub(super) fn spawn_icon_tool_button<'a>(
     parent: &'a mut ChildSpawnerCommands,
     icon_symbol: &str,
@@ -214,68 +211,15 @@ pub(super) fn spawn_text_tool_button<'a>(
     cmd
 }
 
-pub(super) fn spawn_dropdown_tool_button<'a>(
-    parent: &'a mut ChildSpawnerCommands,
-    initial_label: &str,
-    tooltip_text: &'static str,
-    label_marker: impl Bundle,
-) -> EntityCommands<'a> {
-    let mut cmd = parent.spawn((
-        ToolButtonTooltip {
-            text: tooltip_text,
-            hovered: false,
-            timer: 0.0,
-        },
-        Node {
-            min_width: Val::Px(78.0),
-            height: Val::Px(36.0),
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(6.0)),
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::SpaceBetween,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(8.0),
-            ..default()
-        },
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
-        BackgroundColor(Color::srgb(0.16, 0.18, 0.22)),
-    ));
-
-    cmd.with_children(|btn| {
-        btn.spawn((
-            label_marker,
-            Text::new(initial_label),
-            TextFont {
-                font_size: FontSize::Px(13.5),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        ));
-        btn.spawn((
-            Text::new("▼"),
-            TextFont {
-                font_size: FontSize::Px(10.0),
-                ..default()
-            },
-            TextColor(Color::srgb(0.65, 0.70, 0.78)),
-            Pickable::IGNORE,
-        ));
-    })
-    .observe(on_tool_btn_hover)
-    .observe(on_tool_btn_unhover);
-
-    cmd
-}
-
 fn on_connect_tool_click(
     mut click: On<PointerClick>,
     mut mode: ResMut<CanvasToolMode>,
     mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
+    mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
     click.propagate(false);
     hide_global_tooltip(&mut tip_q);
+    close_all_dropdowns(&mut portal_q, None);
 
     *mode = match *mode {
         CanvasToolMode::ConnectArrow(_) => CanvasToolMode::SelectAndDrag,
@@ -364,10 +308,12 @@ fn on_add_shape_click(
     draft: Res<AddShapeDraft>,
     mut mode: ResMut<CanvasToolMode>,
     mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
+    mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
     click.propagate(false);
     *mode = CanvasToolMode::SelectAndDrag;
     hide_global_tooltip(&mut tip_q);
+    close_all_dropdowns(&mut portal_q, None);
     if !existing_modal.is_empty() {
         return;
     }
@@ -381,15 +327,12 @@ fn on_toggle_toolbar_window(
     mut commands: Commands,
     win_q: Query<Entity, With<ToolbarWindow>>,
     ui_root: Res<UiRootEntity>,
-    mut tip_q: Query<&mut Visibility, (With<GlobalTooltipBubble>, Without<ToolbarDirectionMenu>)>,
-    mut menu_q: Query<&mut Visibility, With<ToolbarDirectionMenu>>,
+    mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
+    mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
-    if let Ok(mut vis) = tip_q.single_mut() {
-        *vis = Visibility::Hidden;
-    }
-    if let Ok(mut vis) = menu_q.single_mut() {
-        *vis = Visibility::Hidden;
-    }
+    hide_global_tooltip(&mut tip_q);
+    close_all_dropdowns(&mut portal_q, None);
+
     if let Ok(win_entity) = win_q.single() {
         commands.entity(win_entity).despawn();
     } else {

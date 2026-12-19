@@ -6,6 +6,7 @@ use bevy::window::PrimaryWindow;
 use std::fmt;
 
 use super::CanvasToolMode;
+use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -212,7 +213,6 @@ pub fn spawn_draggable_shape(
 
     ent
 }
-
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,
     mode: Res<CanvasToolMode>,
@@ -259,6 +259,7 @@ pub(super) fn detect_shape_click(
     mode: Res<CanvasToolMode>,
     arrow_win_q: Query<(), With<crate::windows::arrow_editor_modal::ArrowEditorWindow>>,
     shape_win_q: Query<(), With<ShapeEditorWindow>>,
+    dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform)>,
     mut shapes: Query<(Entity, &mut Transform, &CanvasShape)>,
@@ -273,6 +274,10 @@ pub(super) fn detect_shape_click(
     let (Ok(win), Ok((cam, cam_tf))) = (window_q.single(), camera_q.single()) else {
         return;
     };
+    if is_cursor_over_dropdown(win, &dropdown_q) {
+        *press_pos = None;
+        return;
+    }
     let Some(cursor_screen) = win.cursor_position() else {
         return;
     };
