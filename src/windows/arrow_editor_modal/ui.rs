@@ -1,33 +1,25 @@
+use bevy::picking::events::PointerDrag;
 use bevy::prelude::*;
 use bevy::text::{FontSize, TextLayout};
 use bevy::window::PrimaryWindow;
-use vut::{ButtonShape, HasModifier, SubWindow, UiButton, VutEnvironment, Widget};
-
-use super::actions::{
-    on_cancel_editor, on_delete_arrow, on_save_arrow, on_select_direction, on_select_stroke_color,
-    on_select_stroke_width, on_toggle_animated,
+use vut::{
+    BodyText, ColorPicker, GlassSurface, HasModifier, Slider, ThemedStyle, ToggleSwitch, UiButton,
+    VutEnvironment, Widget,
 };
+use vut_core::{OklchColor, TextRole};
+
 use super::{
-    AnimatedCheckboxBtn, AnimatedCheckmarkText, ArrowChainPreviewText, ArrowEditorWindow,
-    ArrowLabelInput, COLOR_PRESETS, DirectionOptionBtn, StrokeColorOptionBtn, StrokeWidthOptionBtn,
-    WIDTH_PRESETS,
+    ArrowChainPreviewText, ArrowDirectionDropdownLabel, ArrowEditorField, ArrowEditorScrollBody,
+    ArrowEditorWindow, CancelArrowEditorEvent, DeleteArrowEditorEvent, SaveArrowEditorEvent,
+    format_chain_preview, sync_d2_code_in_world,
 };
 use crate::canvas::arrow::ArrowDirection;
 use crate::canvas::{CanvasArrow, OpenArrowEditorEvent};
 use crate::ime_input::spawn_ime_input;
 use crate::ui::UiRootEntity;
+use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
 use crate::windows::safe_despawn;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
-
-fn format_chain_preview(arrow: &CanvasArrow, dir: ArrowDirection) -> String {
-    let sep = format!("  {}  ", dir.as_d2_str());
-    arrow
-        .nodes
-        .iter()
-        .map(|n| n.shape_id.as_str())
-        .collect::<Vec<_>>()
-        .join(&sep)
-}
 
 pub(super) fn on_open_arrow_editor(
     trigger: On<OpenArrowEditorEvent>,
@@ -36,540 +28,333 @@ pub(super) fn on_open_arrow_editor(
     window_q: Query<&Window, With<PrimaryWindow>>,
     existing_arrow_q: Query<Entity, With<ArrowEditorWindow>>,
     existing_shape_q: Query<Entity, With<ShapeEditorWindow>>,
-    arrow_q: Query<&CanvasArrow>,
+    arrows: Query<&CanvasArrow>,
 ) {
-    for e in &existing_arrow_q {
-        safe_despawn(&mut commands, e);
+    for ent in &existing_arrow_q {
+        safe_despawn(&mut commands, ent);
     }
-    for e in &existing_shape_q {
-        safe_despawn(&mut commands, e);
+    for ent in &existing_shape_q {
+        safe_despawn(&mut commands, ent);
     }
 
-    let arrow_entity = trigger.0;
-    let Ok(arrow) = arrow_q.get(arrow_entity) else {
+    let arrow_ent = trigger.0;
+    let Ok(arrow) = arrows.get(arrow_ent) else {
         return;
     };
 
-    let draft_direction = arrow.direction;
-    let draft_style = arrow.style.clone();
-    let chain_text = format_chain_preview(arrow, draft_direction);
+    let env = VutEnvironment::default();
+    let backup = arrow.clone();
+    let win_w = 420.0_f32;
+    let (center_x, top_y, max_win_h) = if let Ok(win) = window_q.single() {
+        (
+            ((win.width() - win_w) * 0.5).max(16.0),
+            60.0_f32,
+            (win.height() - 80.0).max(420.0),
+        )
+    } else {
+        (450.0, 60.0, 920.0)
+    };
 
-    let (win_w, win_h) = (380.0, 430.0);
-    let (left_px, top_px) = window_q
-        .single()
-        .map(|w| {
-            (
-                ((w.width() - win_w) * 0.5).max(40.0),
-                ((w.height() - win_h) * 0.5).max(40.0),
-            )
-        })
-        .unwrap_or((460.0, 180.0));
+    commands.entity(ui_root.0).with_children(|root| {
+        root.spawn((
+            ArrowEditorWindow {
+                arrow_entity: arrow_ent,
+                backup,
+            },
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(center_x),
+                top: Val::Px(top_y),
+                width: Val::Px(win_w),
+                height: Val::Auto,
+                max_height: Val::Px(max_win_h),
+                padding: UiRect::all(Val::Px(16.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(12.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                ..default()
+            },
+            ThemedStyle::glass(3),
+            GlassSurface::frosted(3),
+            ZIndex(30),
+        ))
+        .with_children(|win| {
+            spawn_editor_header(win, &env);
+            spawn_editor_body(win, &env, arrow);
+            spawn_editor_footer(win, &env);
+        });
+    });
+}
 
-    let current_label = arrow
+fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
+    win.spawn((
+        Node {
+            width: Val::Percent(100.0),
+            padding: UiRect::vertical(Val::Px(4.0)),
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        Pickable::default(),
+    ))
+    .observe(
+        |mut drag: On<PointerDrag>,
+         window_q: Query<&Window, With<PrimaryWindow>>,
+         mut win_q: Query<(&mut Node, &ComputedNode), With<ArrowEditorWindow>>| {
+            drag.propagate(false);
+            let Ok((mut node, computed)) = win_q.single_mut() else {
+                return;
+            };
+            let (max_x, max_y) = if let Ok(w) = window_q.single() {
+                let inv = computed.inverse_scale_factor();
+                let w_px = computed.size().x * inv;
+                ((w.width() - w_px).max(0.0), (w.height() - 48.0).max(0.0))
+            } else {
+                (1600.0, 900.0)
+            };
+            if let Val::Px(x) = node.left {
+                node.left = Val::Px((x + drag.delta.x).clamp(0.0, max_x));
+            }
+            if let Val::Px(y) = node.top {
+                node.top = Val::Px((y + drag.delta.y).clamp(0.0, max_y));
+            }
+        },
+    )
+    .with_children(|header| {
+        header.spawn((
+            Text::new("Edit Arrow"),
+            TextFont {
+                font_size: FontSize::Px(16.0),
+                ..default()
+            },
+            ThemedStyle::text(TextRole::Title, vut::InkRole::OnSurface),
+            Pickable::IGNORE,
+        ));
+
+        UiButton::ghost("×")
+            .on_click(|cmds| cmds.trigger(CancelArrowEditorEvent))
+            .spawn(header, env);
+    });
+}
+
+fn parse_hex_to_oklch(hex: Option<&str>, fallback: OklchColor) -> OklchColor {
+    let Some(raw) = hex else {
+        return fallback;
+    };
+    let s = raw.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return fallback;
+    }
+    let Ok(r) = u8::from_str_radix(&s[0..2], 16) else {
+        return fallback;
+    };
+    let Ok(g) = u8::from_str_radix(&s[2..4], 16) else {
+        return fallback;
+    };
+    let Ok(b) = u8::from_str_radix(&s[4..6], 16) else {
+        return fallback;
+    };
+    vut_core::RgbaColor::new(
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        1.0,
+    )
+    .to_oklch()
+}
+fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow: &CanvasArrow) {
+    let chain_text = format_chain_preview(arrow);
+    let initial_label = arrow
         .label
         .clone()
         .unwrap_or_default()
         .replace(['\n', '\r'], "");
-    let env = VutEnvironment::default();
+    let init_stroke_oklch = parse_hex_to_oklch(
+        arrow.style.stroke.as_deref(),
+        OklchColor::new(0.68, 0.16, 240.0),
+    );
 
-    commands.entity(ui_root.0).with_children(|root| {
-        let win = SubWindow::new("Edit Arrow", ui_root.0)
-            .left(left_px)
-            .top(top_px)
-            .width(win_w)
-            .height(win_h)
-            .resizable(false)
-            .spawn(root, &env);
-
-        root.commands().entity(win).insert((
-            ArrowEditorWindow {
-                arrow_entity,
-                draft_direction,
-                draft_style,
+    let body_ent = win
+        .spawn((
+            ArrowEditorScrollBody,
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 1.0,
+                padding: UiRect::horizontal(Val::Px(4.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                overflow: Overflow::scroll_y(),
+                ..default()
             },
-            ZIndex(100),
-            GlobalZIndex(100),
-        ));
-
-        root.commands().queue(move |world: &mut World| {
-            if world.get_entity(win).is_err() {
-                return;
-            }
-            if let Some(mut node) = world.get_mut::<Node>(win) {
-                (node.width, node.height, node.min_height, node.max_height) = (
-                    Val::Px(win_w),
-                    Val::Px(win_h),
-                    Val::Px(win_h),
-                    Val::Px(win_h),
-                );
-            }
-            let Some(body_ent) = world
-                .get::<Children>(win)
-                .and_then(|c| c.get(1).copied().or_else(|| c.last().copied()))
-            else {
-                return;
-            };
-            if world.get_entity(body_ent).is_err() {
-                return;
-            }
-            if let Some(mut bnode) = world.get_mut::<Node>(body_ent) {
-                (bnode.height, bnode.max_height, bnode.flex_grow) =
-                    (Val::Px(win_h - 36.0), Val::Px(win_h - 36.0), 0.0);
-            }
-
-            world.commands().entity(body_ent).with_children(|body| {
-                body.spawn(Node {
+            ScrollPosition::default(),
+        ))
+        .with_children(|body| {
+            // 1. 連線關係即時預覽
+            body.spawn((
+                Node {
                     width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(16.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(12.0),
+                    padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    overflow: Overflow::clip(),
                     ..default()
-                })
-                .with_children(|wrap| {
-                    // 1. 連線關係預覽 Badge
-                    wrap.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            overflow: Overflow::clip(),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.18, 0.25, 0.36, 0.55)),
-                        BorderColor::all(Color::srgba(0.35, 0.65, 1.0, 0.35)),
-                    ))
-                    .with_children(|badge| {
-                        badge.spawn((
-                            ArrowChainPreviewText,
-                            Text::new(chain_text),
-                            TextFont {
-                                font_size: FontSize::Px(13.5),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.55, 0.84, 1.0)),
-                            TextLayout::no_wrap(),
-                        ));
-                    });
-
-                    // 2. Label 文字輸入框
-                    wrap.spawn(Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(5.0),
+                },
+                ThemedStyle::glass(2),
+                GlassSurface::frosted(2),
+            ))
+            .with_children(|badge| {
+                badge.spawn((
+                    ArrowChainPreviewText,
+                    Text::new(chain_text),
+                    TextFont {
+                        font_size: FontSize::Px(13.5),
                         ..default()
-                    })
-                    .with_children(|field| {
-                        field.spawn((
-                            Text::new("Label"),
-                            TextFont {
-                                font_size: FontSize::Px(12.5),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.72, 0.76, 0.84)),
-                        ));
-                        let input_entity = spawn_ime_input(field, current_label);
-                        field
-                            .commands()
-                            .entity(input_entity)
-                            .insert(ArrowLabelInput);
-                        field.commands().queue(move |w: &mut World| {
-                            if w.get_entity(input_entity).is_err() {
-                                return;
-                            }
-                            if let Some(mut n) = w.get_mut::<Node>(input_entity) {
-                                (n.height, n.min_height, n.max_height, n.overflow) = (
-                                    Val::Px(36.0),
-                                    Val::Px(36.0),
-                                    Val::Px(36.0),
-                                    Overflow::clip(),
-                                );
-                            }
-                        });
-                    });
-                    // 3. Direction 方向選擇 (--, ->, <-, <->)
-                    wrap.spawn(Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(5.0),
-                        ..default()
-                    })
-                    .with_children(|field| {
-                        field.spawn((
-                            Text::new("Direction"),
-                            TextFont {
-                                font_size: FontSize::Px(12.5),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.72, 0.76, 0.84)),
-                        ));
-                        field
-                            .spawn(Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(6.0),
-                                ..default()
-                            })
-                            .with_children(|row| {
-                                for dir in ArrowDirection::ALL {
-                                    row.spawn((
-                                        DirectionOptionBtn(dir),
-                                        Node {
-                                            flex_grow: 1.0,
-                                            height: Val::Px(30.0),
-                                            justify_content: JustifyContent::Center,
-                                            align_items: AlignItems::Center,
-                                            border_radius: BorderRadius::all(Val::Px(6.0)),
-                                            border: UiRect::all(Val::Px(1.0)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
-                                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
-                                        Pickable::default(),
-                                    ))
-                                    .with_children(|btn| {
-                                        btn.spawn((
-                                            Text::new(dir.as_d2_str()),
-                                            TextFont {
-                                                font_size: FontSize::Px(13.0),
-                                                ..default()
-                                            },
-                                            TextColor(Color::WHITE),
-                                            Pickable::IGNORE,
-                                        ));
-                                    })
-                                    .observe(on_select_direction);
-                                }
-                            });
-                    });
-
-                    // 4. Stroke Color 色票選擇
-                    wrap.spawn(Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(5.0),
-                        ..default()
-                    })
-                    .with_children(|field| {
-                        field.spawn((
-                            Text::new("Stroke Color"),
-                            TextFont {
-                                font_size: FontSize::Px(12.5),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.72, 0.76, 0.84)),
-                        ));
-                        field
-                            .spawn(Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(8.0),
-                                align_items: AlignItems::Center,
-                                ..default()
-                            })
-                            .with_children(|row| {
-                                for (_name, hex_opt, swatch_col) in COLOR_PRESETS {
-                                    let opt_owned = hex_opt.map(str::to_string);
-                                    row.spawn((
-                                        StrokeColorOptionBtn(opt_owned),
-                                        Node {
-                                            width: Val::Px(26.0),
-                                            height: Val::Px(26.0),
-                                            justify_content: JustifyContent::Center,
-                                            align_items: AlignItems::Center,
-                                            border_radius: BorderRadius::all(Val::Px(13.0)),
-                                            border: UiRect::all(Val::Px(2.0)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(swatch_col),
-                                        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.15)),
-                                        Pickable::default(),
-                                    ))
-                                    .with_children(|btn| {
-                                        if hex_opt.is_none() {
-                                            btn.spawn((
-                                                Text::new("A"),
-                                                TextFont {
-                                                    font_size: FontSize::Px(11.0),
-                                                    ..default()
-                                                },
-                                                TextColor(Color::srgb(0.1, 0.12, 0.16)),
-                                                Pickable::IGNORE,
-                                            ));
-                                        }
-                                    })
-                                    .observe(on_select_stroke_color);
-                                }
-                            });
-                    });
-
-                    // 5. Stroke Width 粗細與 Animated 流水效果 Checkbox
-                    wrap.spawn(Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::FlexEnd,
-                        column_gap: Val::Px(12.0),
-                        ..default()
-                    })
-                    .with_children(|split| {
-                        split
-                            .spawn(Node {
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(5.0),
-                                ..default()
-                            })
-                            .with_children(|field| {
-                                field.spawn((
-                                    Text::new("Stroke Width"),
-                                    TextFont {
-                                        font_size: FontSize::Px(12.5),
-                                        ..default()
-                                    },
-                                    TextColor(Color::srgb(0.72, 0.76, 0.84)),
-                                ));
-                                field
-                                    .spawn(Node {
-                                        flex_direction: FlexDirection::Row,
-                                        column_gap: Val::Px(4.0),
-                                        ..default()
-                                    })
-                                    .with_children(|row| {
-                                        for (label, width_opt) in WIDTH_PRESETS {
-                                            row.spawn((
-                                                StrokeWidthOptionBtn(width_opt),
-                                                Node {
-                                                    padding: UiRect::axes(
-                                                        Val::Px(8.0),
-                                                        Val::Px(5.0),
-                                                    ),
-                                                    justify_content: JustifyContent::Center,
-                                                    align_items: AlignItems::Center,
-                                                    border_radius: BorderRadius::all(Val::Px(5.0)),
-                                                    border: UiRect::all(Val::Px(1.0)),
-                                                    ..default()
-                                                },
-                                                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
-                                                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
-                                                Pickable::default(),
-                                            ))
-                                            .with_children(|btn| {
-                                                btn.spawn((
-                                                    Text::new(label),
-                                                    TextFont {
-                                                        font_size: FontSize::Px(12.0),
-                                                        ..default()
-                                                    },
-                                                    TextColor(Color::WHITE),
-                                                    Pickable::IGNORE,
-                                                ));
-                                            })
-                                            .observe(on_select_stroke_width);
-                                        }
-                                    });
-                            });
-                        split
-                            .spawn((
-                                AnimatedCheckboxBtn,
-                                Node {
-                                    height: Val::Px(30.0),
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    column_gap: Val::Px(7.0),
-                                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                                    border: UiRect::all(Val::Px(1.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
-                                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16)),
-                                Pickable::default(),
-                            ))
-                            .with_children(|chk| {
-                                chk.spawn((
-                                    Node {
-                                        width: Val::Px(15.0),
-                                        height: Val::Px(15.0),
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                                        border: UiRect::all(Val::Px(1.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.9)),
-                                    BorderColor::all(Color::srgba(0.45, 0.72, 1.0, 0.75)),
-                                    Pickable::IGNORE,
-                                ))
-                                .with_children(|box_el| {
-                                    box_el.spawn((
-                                        AnimatedCheckmarkText,
-                                        Text::new(""),
-                                        TextFont {
-                                            font_size: FontSize::Px(11.5),
-                                            ..default()
-                                        },
-                                        TextColor(Color::srgb(0.40, 0.85, 1.0)),
-                                        Pickable::IGNORE,
-                                    ));
-                                });
-                                chk.spawn((
-                                    Text::new("Animated"),
-                                    TextFont {
-                                        font_size: FontSize::Px(12.5),
-                                        ..default()
-                                    },
-                                    TextColor(Color::WHITE),
-                                    Pickable::IGNORE,
-                                ));
-                            })
-                            .observe(on_toggle_animated);
-                    });
-                    // 分隔線
-                    wrap.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Px(1.0),
-                            margin: UiRect::top(Val::Px(2.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
-                    ));
-                    // 6. 底部按鈕列 (Delete / Cancel / Save)
-                    wrap.spawn(Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    })
-                    .with_children(|actions| {
-                        let del_btn = UiButton::ghost("Delete")
-                            .shape(ButtonShape::Pill)
-                            .spawn(actions, &env);
-                        actions.commands().entity(del_btn).observe(on_delete_arrow);
-                        actions
-                            .spawn(Node {
-                                flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(8.0),
-                                ..default()
-                            })
-                            .with_children(|right| {
-                                let cancel_btn = UiButton::ghost("Cancel")
-                                    .shape(ButtonShape::Pill)
-                                    .spawn(right, &env);
-                                right
-                                    .commands()
-                                    .entity(cancel_btn)
-                                    .observe(on_cancel_editor);
-                                let save_btn = UiButton::solid("Save")
-                                    .shape(ButtonShape::Pill)
-                                    .spawn(right, &env);
-                                right.commands().entity(save_btn).observe(on_save_arrow);
-                            });
-                    });
-                });
+                    },
+                    ThemedStyle::text(TextRole::Body, vut::InkRole::OnSurface),
+                    TextLayout::no_wrap(),
+                ));
             });
-        });
+
+            // 2. Label 文字輸入
+            BodyText::muted("Label").spawn(body, env);
+            let lbl = spawn_ime_input(body, initial_label);
+            body.commands().entity(lbl).insert(ArrowEditorField::Label);
+
+            // 3. 線段分類 Dropdown (--, ->, <-, <->)
+            BodyText::muted("Direction").spawn(body, env);
+            spawn_dropdown(
+                body,
+                env,
+                arrow.direction.as_d2_str(),
+                360.0,
+                360.0,
+                None,
+                ArrowDirectionDropdownLabel,
+                move |menu| {
+                    for dir in ArrowDirection::ALL {
+                        let dir_str = dir.as_d2_str();
+                        spawn_dropdown_option(menu, dir_str, move |cmds| {
+                            cmds.queue(move |world: &mut World| {
+                                let target = world
+                                    .query::<&ArrowEditorWindow>()
+                                    .iter(world)
+                                    .next()
+                                    .map(|w| w.arrow_entity);
+                                let mut next_preview = None;
+                                if let Some(ent) = target {
+                                    if let Some(mut ar) = world.get_mut::<CanvasArrow>(ent) {
+                                        ar.direction = dir;
+                                        next_preview = Some(format_chain_preview(&ar));
+                                    }
+                                }
+                                if let Some(mut txt) = world
+                                    .query_filtered::<&mut Text, With<ArrowDirectionDropdownLabel>>(
+                                    )
+                                    .iter_mut(world)
+                                    .next()
+                                {
+                                    txt.0 = dir_str.to_string();
+                                }
+                                if let Some(preview) = next_preview {
+                                    if let Some(mut ptxt) = world
+                                        .query_filtered::<&mut Text, With<ArrowChainPreviewText>>()
+                                        .iter_mut(world)
+                                        .next()
+                                    {
+                                        ptxt.0 = preview;
+                                    }
+                                }
+                                sync_d2_code_in_world(world);
+                            });
+                        });
+                    }
+                },
+            );
+
+            // 4. 線段粗細 (vut::Slider)
+            let sw = Slider::new("Stroke Width (0 = Default)")
+                .min(0.0)
+                .max(12.0)
+                .initial_value(f32::from(arrow.style.stroke_width.unwrap_or(0)))
+                .decimals(0)
+                .with_label(true)
+                .with_value_readout(true)
+                .width(Val::Percent(100.0))
+                .spawn(body, env);
+            body.commands()
+                .entity(sw)
+                .insert(ArrowEditorField::StrokeWidthSlider);
+
+            // 5. 線段顏色 (vut::ToggleSwitch + vut::ColorPicker)
+            let st = ToggleSwitch::new("Custom Stroke Color (style.stroke)")
+                .start_on(arrow.style.stroke.is_some())
+                .full_width(true)
+                .spawn(body, env);
+            body.commands()
+                .entity(st)
+                .insert(ArrowEditorField::StrokeToggle);
+
+            let sp = ColorPicker::new("Stroke Palette", init_stroke_oklch).spawn(body, env);
+            body.commands()
+                .entity(sp)
+                .insert(ArrowEditorField::StrokePicker);
+
+            // 6. 流動動畫 (vut::ToggleSwitch)
+            let anim_t = ToggleSwitch::new("Animated Flow (style.animated)")
+                .start_on(arrow.style.animated)
+                .full_width(true)
+                .spawn(body, env);
+            body.commands()
+                .entity(anim_t)
+                .insert(ArrowEditorField::AnimatedToggle);
+        })
+        .id();
+
+    win.commands().queue(move |world: &mut World| {
+        let children: Vec<Entity> = world
+            .get::<Children>(body_ent)
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
+        for child in children {
+            if let Some(mut node) = world.get_mut::<Node>(child) {
+                node.flex_shrink = 0.0;
+            }
+        }
     });
 }
-pub(super) fn sync_arrow_editor_controls_visual(
-    win_q: Query<&ArrowEditorWindow>,
-    arrow_q: Query<&CanvasArrow>,
-    mut preview_q: Query<&mut Text, (With<ArrowChainPreviewText>, Without<AnimatedCheckmarkText>)>,
-    mut check_q: Query<&mut Text, (With<AnimatedCheckmarkText>, Without<ArrowChainPreviewText>)>,
-    mut dir_btns: Query<
-        (&DirectionOptionBtn, &mut BackgroundColor, &mut BorderColor),
-        (
-            Without<StrokeColorOptionBtn>,
-            Without<StrokeWidthOptionBtn>,
-            Without<AnimatedCheckboxBtn>,
-        ),
-    >,
-    mut color_btns: Query<
-        (&StrokeColorOptionBtn, &mut BorderColor),
-        (
-            Without<DirectionOptionBtn>,
-            Without<StrokeWidthOptionBtn>,
-            Without<AnimatedCheckboxBtn>,
-        ),
-    >,
-    mut width_btns: Query<
-        (
-            &StrokeWidthOptionBtn,
-            &mut BackgroundColor,
-            &mut BorderColor,
-        ),
-        (
-            Without<DirectionOptionBtn>,
-            Without<StrokeColorOptionBtn>,
-            Without<AnimatedCheckboxBtn>,
-        ),
-    >,
-    mut anim_btn_q: Query<
-        (&mut BackgroundColor, &mut BorderColor),
-        (
-            With<AnimatedCheckboxBtn>,
-            Without<DirectionOptionBtn>,
-            Without<StrokeColorOptionBtn>,
-            Without<StrokeWidthOptionBtn>,
-        ),
-    >,
-) {
-    let Ok(win) = win_q.single() else {
-        return;
-    };
 
-    if let (Ok(arrow), Ok(mut preview_txt)) =
-        (arrow_q.get(win.arrow_entity), preview_q.single_mut())
-    {
-        let next = format_chain_preview(arrow, win.draft_direction);
-        if preview_txt.0 != next {
-            preview_txt.0 = next;
-        }
-    }
+fn spawn_editor_footer(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
+    win.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_shrink: 0.0,
+        margin: UiRect::top(Val::Px(4.0)),
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|footer| {
+        UiButton::ghost("Delete")
+            .on_click(|cmds| cmds.trigger(DeleteArrowEditorEvent))
+            .spawn(footer, env);
 
-    if let Ok(mut check_txt) = check_q.single_mut() {
-        let mark = if win.draft_style.animated { "✓" } else { "" };
-        if check_txt.0 != mark {
-            check_txt.0 = mark.to_string();
-        }
-    }
+        footer
+            .spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|right| {
+                UiButton::outline("Cancel")
+                    .on_click(|cmds| cmds.trigger(CancelArrowEditorEvent))
+                    .spawn(right, env);
 
-    if let Ok((mut bg, mut border)) = anim_btn_q.single_mut() {
-        if win.draft_style.animated {
-            bg.0 = Color::srgba(0.22, 0.45, 0.78, 0.35);
-            *border = BorderColor::all(Color::srgba(0.40, 0.75, 1.0, 0.85));
-        } else {
-            bg.0 = Color::srgba(1.0, 1.0, 1.0, 0.05);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.16));
-        }
-    }
-
-    for (btn, mut bg, mut border) in &mut dir_btns {
-        if btn.0 == win.draft_direction {
-            bg.0 = Color::srgba(0.22, 0.45, 0.78, 0.45);
-            *border = BorderColor::all(Color::srgba(0.40, 0.75, 1.0, 0.90));
-        } else {
-            bg.0 = Color::srgba(1.0, 1.0, 1.0, 0.05);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14));
-        }
-    }
-
-    for (btn, mut border) in &mut color_btns {
-        if btn.0 == win.draft_style.stroke {
-            *border = BorderColor::all(Color::WHITE);
-        } else {
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18));
-        }
-    }
-
-    for (btn, mut bg, mut border) in &mut width_btns {
-        if btn.0 == win.draft_style.stroke_width {
-            bg.0 = Color::srgba(0.22, 0.45, 0.78, 0.45);
-            *border = BorderColor::all(Color::srgba(0.40, 0.75, 1.0, 0.90));
-        } else {
-            bg.0 = Color::srgba(1.0, 1.0, 1.0, 0.05);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14));
-        }
-    }
+                UiButton::solid("Save")
+                    .on_click(|cmds| cmds.trigger(SaveArrowEditorEvent))
+                    .spawn(right, env);
+            });
+    });
 }
