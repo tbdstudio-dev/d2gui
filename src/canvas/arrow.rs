@@ -13,10 +13,7 @@ use std::fmt;
 
 use super::{CanvasShape, CanvasToolMode};
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
-use crate::windows::add_shape_modal::AddShapeModalOverlay;
-use crate::windows::arrow_editor_modal::ArrowEditorWindow;
-use crate::windows::safe_despawn;
-use crate::windows::shape_editor_modal::ShapeEditorWindow;
+use crate::windows::{ActiveModalGuard, safe_despawn};
 use geometry::{cursor_world, dist_to_seg, seg_ends, self_loop_pts};
 
 #[derive(Event, Debug, Clone, Copy)]
@@ -113,7 +110,6 @@ pub fn setup_arrow_assets(
         custom_materials: HashMap::new(),
     });
 }
-
 pub fn spawn_canvas_arrow(
     commands: &mut Commands,
     assets: &ArrowHeadAssets,
@@ -205,9 +201,7 @@ pub fn spawn_canvas_arrow(
 pub fn detect_arrow_click(
     buttons: Res<ButtonInput<MouseButton>>,
     mode: Res<CanvasToolMode>,
-    arrow_win_q: Query<(), With<ArrowEditorWindow>>,
-    shape_win_q: Query<(), With<ShapeEditorWindow>>,
-    add_win_q: Query<(), With<AddShapeModalOverlay>>,
+    modal_guard: ActiveModalGuard,
     dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform)>,
@@ -215,7 +209,7 @@ pub fn detect_arrow_click(
     shapes: Query<(&Transform, &CanvasShape)>,
     mut commands: Commands,
 ) {
-    if !arrow_win_q.is_empty() || !shape_win_q.is_empty() || !add_win_q.is_empty() {
+    if modal_guard.is_any_open() {
         return;
     }
     if *mode != CanvasToolMode::SelectAndDrag || !buttons.just_pressed(MouseButton::Left) {

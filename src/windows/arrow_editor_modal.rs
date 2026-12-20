@@ -8,7 +8,7 @@ use crate::ime_input::ImeInputBox;
 use crate::ui::dropdown::{DropdownPortal, close_all_dropdowns};
 use crate::windows::d2_source_code::graph_to_code::build_d2_source_string;
 use crate::windows::d2_source_code::{D2SourceCodeTextArea, D2SourceState};
-use crate::windows::safe_despawn;
+use crate::windows::{BlockingModal, safe_despawn};
 
 use systems::{
     block_enter_when_arrow_editor_open, enforce_single_line_arrow_label, scroll_arrow_editor_body,
@@ -17,6 +17,7 @@ use systems::{
 use ui::on_open_arrow_editor;
 
 #[derive(Component)]
+#[require(BlockingModal)]
 pub struct ArrowEditorWindow {
     pub arrow_entity: Entity,
     pub backup: CanvasArrow,

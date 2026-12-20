@@ -10,8 +10,10 @@ use bevy::prelude::*;
 
 pub(super) use crate::canvas::shape::SHAPE_KINDS;
 use crate::canvas::{CanvasShape, DEFAULT_SHAPE_SIZE};
+use crate::windows::BlockingModal;
 
 #[derive(Component)]
+#[require(BlockingModal)]
 pub struct AddShapeModalOverlay;
 
 #[derive(Component)]
@@ -24,6 +26,12 @@ pub(super) struct AddShapeNameInput;
 pub(super) struct AddShapeIdInput;
 
 #[derive(Component)]
+pub(super) struct AddShapeIconSection;
+
+#[derive(Component)]
+pub(super) struct AddShapeIconInput;
+
+#[derive(Component)]
 pub(super) struct ShapeKindDropdownLabel;
 
 #[derive(Component)]
@@ -34,12 +42,6 @@ pub(super) struct CancelAddShapeEvent;
 
 #[derive(Event)]
 pub(super) struct ConfirmAddShapeEvent;
-
-#[derive(Component)]
-pub(super) struct AddShapeIconSection;
-
-#[derive(Component)]
-pub(super) struct AddShapeIconInput;
 
 #[derive(Resource, Clone, Debug)]
 pub struct AddShapeDraft {

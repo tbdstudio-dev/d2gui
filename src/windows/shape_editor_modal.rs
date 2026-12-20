@@ -16,6 +16,7 @@ use systems::{scroll_shape_editor_body, sync_editor_to_canvas_shape, sync_shape_
 use ui::on_open_shape_editor;
 
 #[derive(Component)]
+#[require(crate::windows::BlockingModal)]
 pub struct ShapeEditorWindow {
     pub shape_entity: Entity,
     pub backup: CanvasShape,
