@@ -10,7 +10,10 @@ use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 use crate::canvas::{CanvasToolMode, ShapeSpawnCounter};
 use crate::ui::UiRootEntity;
 use crate::ui::dropdown::{DropdownOpened, DropdownPortal, close_all_dropdowns};
-use crate::windows::{AddShapeModalOverlay, add_shape_modal::AddShapeDraft, spawn_add_shape_modal};
+use crate::windows::{
+    AddShapeModalOverlay, ImportD2ModalOverlay, add_shape_modal::AddShapeDraft,
+    spawn_add_shape_modal, spawn_import_d2_modal,
+};
 use direction::spawn_direction_control;
 use tooltip::{
     GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
@@ -88,6 +91,9 @@ pub fn spawn_toolbar_window(
                 ..default()
             })
             .with_children(|row| {
+                spawn_icon_tool_button(row, "In", "Import D2 Source Code")
+                    .observe(on_import_d2_click);
+
                 spawn_icon_tool_button(row, "+", "Add Shape").observe(on_add_shape_click);
 
                 spawn_icon_tool_button(
@@ -312,6 +318,26 @@ fn on_add_shape_click(
 
     let default_name = format!("Shape {}", counter.0 + 4);
     spawn_add_shape_modal(&mut commands, ui_root.0, default_name, &draft);
+}
+
+fn on_import_d2_click(
+    mut click: On<PointerClick>,
+    mut commands: Commands,
+    ui_root: Res<UiRootEntity>,
+    existing_modal: Query<Entity, With<ImportD2ModalOverlay>>,
+    mut mode: ResMut<CanvasToolMode>,
+    mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
+    mut portal_q: Query<(&mut Node, &DropdownPortal)>,
+) {
+    click.propagate(false);
+    *mode = CanvasToolMode::SelectAndDrag;
+    hide_global_tooltip(&mut tip_q);
+    close_all_dropdowns(&mut portal_q, None);
+    if !existing_modal.is_empty() {
+        return;
+    }
+
+    spawn_import_d2_modal(&mut commands, ui_root.0);
 }
 
 fn on_toggle_toolbar_window(

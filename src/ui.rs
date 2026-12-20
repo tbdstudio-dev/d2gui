@@ -5,8 +5,8 @@ use crate::windows::d2_source_code::ToggleD2SourceWindow;
 use crate::windows::d2_svg::ToggleD2SvgWindow;
 use crate::windows::toolbar::ToggleToolbarWindow;
 use crate::windows::{
-    AddShapeModalPlugin, ArrowEditorPlugin, D2SourceCodePlugin, ShapeEditorPlugin, SvgImgPlugin,
-    ToolbarPlugin,
+    AddShapeModalPlugin, ArrowEditorPlugin, D2SourceCodePlugin, ImportD2ModalPlugin,
+    ShapeEditorPlugin, SvgImgPlugin, ToolbarPlugin,
 };
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -28,6 +28,7 @@ impl Plugin for WorkspaceUiPlugin {
             ArrowEditorPlugin,
             ShapeEditorPlugin,
             AddShapeModalPlugin,
+            ImportD2ModalPlugin,
         ))
         .add_systems(PreStartup, spawn_workspace_ui.after(setup_core))
         .add_systems(Update, crate::windows::d2_svg::sync_d2_svg_on_window_resize);
