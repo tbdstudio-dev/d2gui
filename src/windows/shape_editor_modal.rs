@@ -11,30 +11,9 @@ use crate::windows::d2_source_code::graph_to_code::build_d2_source_string;
 use crate::windows::d2_source_code::{D2SourceCodeTextArea, D2SourceState};
 use crate::windows::safe_despawn;
 
+use crate::canvas::shape::SHAPE_KINDS;
 use systems::{scroll_shape_editor_body, sync_editor_to_canvas_shape, sync_shape_editor_readouts};
 use ui::on_open_shape_editor;
-
-pub(super) const SHAPE_KINDS: &[&str] = &[
-    "rectangle",
-    "square",
-    "circle",
-    "oval",
-    "diamond",
-    "hexagon",
-    "cylinder",
-    "queue",
-    "package",
-    "step",
-    "callout",
-    "stored_data",
-    "person",
-    "cloud",
-    "page",
-    "document",
-    "image",
-    "class",
-    "sql_table",
-];
 
 #[derive(Component)]
 pub struct ShapeEditorWindow {

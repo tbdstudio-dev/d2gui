@@ -7,6 +7,8 @@ use std::fmt;
 mod style;
 use super::CanvasToolMode;
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
+use crate::windows::add_shape_modal::AddShapeModalOverlay;
+use crate::windows::arrow_editor_modal::ArrowEditorWindow;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
 use std::sync::atomic::{AtomicU32, Ordering};
 use style::ShapeStyle;
@@ -18,6 +20,27 @@ static SPAWN_Z_STEP: AtomicU32 = AtomicU32::new(10);
 fn next_spawn_z() -> f32 {
     SPAWN_Z_STEP.fetch_add(1, Ordering::Relaxed) as f32 * 10.0
 }
+pub const SHAPE_KINDS: &[&str] = &[
+    "rectangle",
+    "square",
+    "circle",
+    "oval",
+    "diamond",
+    "hexagon",
+    "cylinder",
+    "queue",
+    "package",
+    "step",
+    "callout",
+    "stored_data",
+    "person",
+    "cloud",
+    "page",
+    "document",
+    "image",
+    "class",
+    "sql_table",
+];
 
 #[derive(Event, Debug, Clone, Copy)]
 pub struct OpenShapeEditorEvent(pub Entity);
@@ -231,13 +254,19 @@ pub fn spawn_draggable_shape(
 
     ent
 }
-
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,
     mode: Res<CanvasToolMode>,
+    arrow_win_q: Query<(), With<ArrowEditorWindow>>,
+    shape_win_q: Query<(), With<ShapeEditorWindow>>,
+    add_win_q: Query<(), With<AddShapeModalOverlay>>,
     mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
 ) {
-    if *mode != CanvasToolMode::SelectAndDrag {
+    if !arrow_win_q.is_empty()
+        || !shape_win_q.is_empty()
+        || !add_win_q.is_empty()
+        || *mode != CanvasToolMode::SelectAndDrag
+    {
         return;
     }
     bring_shape_to_front(Some(drag_start.entity), &mut shapes);
@@ -246,9 +275,16 @@ fn on_shape_drag_start(
 fn on_shape_drag(
     drag: On<PointerDrag>,
     mode: Res<CanvasToolMode>,
+    arrow_win_q: Query<(), With<ArrowEditorWindow>>,
+    shape_win_q: Query<(), With<ShapeEditorWindow>>,
+    add_win_q: Query<(), With<AddShapeModalOverlay>>,
     mut query: Query<&mut Transform, With<CanvasShape>>,
 ) {
-    if *mode != CanvasToolMode::SelectAndDrag {
+    if !arrow_win_q.is_empty()
+        || !shape_win_q.is_empty()
+        || !add_win_q.is_empty()
+        || *mode != CanvasToolMode::SelectAndDrag
+    {
         return;
     }
     if let Ok(mut transform) = query.get_mut(drag.entity) {
@@ -260,8 +296,14 @@ fn on_shape_drag(
 fn on_shape_click_for_connect(
     mut click: On<PointerClick>,
     mut mode: ResMut<CanvasToolMode>,
+    arrow_win_q: Query<(), With<ArrowEditorWindow>>,
+    shape_win_q: Query<(), With<ShapeEditorWindow>>,
+    add_win_q: Query<(), With<AddShapeModalOverlay>>,
     mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
 ) {
+    if !arrow_win_q.is_empty() || !shape_win_q.is_empty() || !add_win_q.is_empty() {
+        return;
+    }
     let CanvasToolMode::ConnectArrow(ref mut entities) = *mode else {
         return;
     };
@@ -276,8 +318,9 @@ fn on_shape_click_for_connect(
 pub(super) fn detect_shape_click(
     buttons: Res<ButtonInput<MouseButton>>,
     mode: Res<CanvasToolMode>,
-    arrow_win_q: Query<(), With<crate::windows::arrow_editor_modal::ArrowEditorWindow>>,
+    arrow_win_q: Query<(), With<ArrowEditorWindow>>,
     shape_win_q: Query<(), With<ShapeEditorWindow>>,
+    add_win_q: Query<(), With<AddShapeModalOverlay>>,
     dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform)>,
@@ -285,7 +328,10 @@ pub(super) fn detect_shape_click(
     mut press_pos: Local<Option<Vec2>>,
     mut commands: Commands,
 ) {
-    if !arrow_win_q.is_empty() || !shape_win_q.is_empty() || *mode != CanvasToolMode::SelectAndDrag
+    if !arrow_win_q.is_empty()
+        || !shape_win_q.is_empty()
+        || !add_win_q.is_empty()
+        || *mode != CanvasToolMode::SelectAndDrag
     {
         *press_pos = None;
         return;

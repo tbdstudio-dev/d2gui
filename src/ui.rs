@@ -1,11 +1,13 @@
 pub mod dropdown;
 
 use crate::app::{MainCamera, setup_core};
-use crate::windows::ArrowEditorPlugin;
 use crate::windows::d2_source_code::ToggleD2SourceWindow;
 use crate::windows::d2_svg::ToggleD2SvgWindow;
 use crate::windows::toolbar::ToggleToolbarWindow;
-use crate::windows::{D2SourceCodePlugin, ShapeEditorPlugin, SvgImgPlugin, ToolbarPlugin};
+use crate::windows::{
+    AddShapeModalPlugin, ArrowEditorPlugin, D2SourceCodePlugin, ShapeEditorPlugin, SvgImgPlugin,
+    ToolbarPlugin,
+};
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use vut::{GlassSurface, ThemedStyle, VutEnvironment};
@@ -25,6 +27,7 @@ impl Plugin for WorkspaceUiPlugin {
             SvgImgPlugin,
             ArrowEditorPlugin,
             ShapeEditorPlugin,
+            AddShapeModalPlugin,
         ))
         .add_systems(PreStartup, spawn_workspace_ui.after(setup_core))
         .add_systems(Update, crate::windows::d2_svg::sync_d2_svg_on_window_resize);

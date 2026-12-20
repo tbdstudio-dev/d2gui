@@ -10,11 +10,7 @@ use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 use crate::canvas::{CanvasToolMode, ShapeSpawnCounter};
 use crate::ui::UiRootEntity;
 use crate::ui::dropdown::{DropdownOpened, DropdownPortal, close_all_dropdowns};
-use crate::windows::{
-    AddShapeModalOverlay,
-    add_shape_modal::{AddShapeDraft, scroll_add_shape_select},
-    spawn_add_shape_modal,
-};
+use crate::windows::{AddShapeModalOverlay, add_shape_modal::AddShapeDraft, spawn_add_shape_modal};
 use direction::spawn_direction_control;
 use tooltip::{
     GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
@@ -39,11 +35,7 @@ impl Plugin for ToolbarPlugin {
             .add_systems(Startup, (init_toolbar_window, init_global_tooltip))
             .add_systems(
                 Update,
-                (
-                    scroll_add_shape_select,
-                    update_global_tooltip,
-                    sync_connect_tool_btn_visual,
-                ),
+                (update_global_tooltip, sync_connect_tool_btn_visual),
             )
             .add_observer(on_toggle_toolbar_window)
             .add_observer(
