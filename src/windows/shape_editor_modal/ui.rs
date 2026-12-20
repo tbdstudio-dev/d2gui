@@ -15,8 +15,8 @@ use vut::{
 use vut_core::{OklchColor, TextRole};
 
 use super::{
-    CancelShapeEditorEvent, EditorField, SHAPE_KINDS, SaveShapeEditorEvent, ShapeEditorScrollBody,
-    ShapeEditorWindow, ShapeKindDropdownLabel, sync_d2_code_in_world,
+    CancelShapeEditorEvent, DeleteShapeEditorEvent, EditorField, SHAPE_KINDS, SaveShapeEditorEvent,
+    ShapeEditorScrollBody, ShapeEditorWindow, ShapeKindDropdownLabel, sync_d2_code_in_world,
 };
 
 pub(super) fn on_open_shape_editor(
@@ -354,17 +354,29 @@ fn spawn_editor_footer(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
         width: Val::Percent(100.0),
         flex_shrink: 0.0,
         flex_direction: FlexDirection::Row,
-        justify_content: JustifyContent::End,
-        column_gap: Val::Px(8.0),
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
         ..default()
     })
     .with_children(|footer| {
-        UiButton::outline("Cancel")
-            .on_click(|cmds| cmds.trigger(CancelShapeEditorEvent))
+        UiButton::ghost("Delete")
+            .on_click(|cmds| cmds.trigger(DeleteShapeEditorEvent))
             .spawn(footer, env);
 
-        UiButton::solid("Save")
-            .on_click(|cmds| cmds.trigger(SaveShapeEditorEvent))
-            .spawn(footer, env);
+        footer
+            .spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|right| {
+                UiButton::outline("Cancel")
+                    .on_click(|cmds| cmds.trigger(CancelShapeEditorEvent))
+                    .spawn(right, env);
+
+                UiButton::solid("Save")
+                    .on_click(|cmds| cmds.trigger(SaveShapeEditorEvent))
+                    .spawn(right, env);
+            });
     });
 }

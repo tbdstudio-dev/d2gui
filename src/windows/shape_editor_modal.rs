@@ -79,6 +79,7 @@ impl Plugin for ShapeEditorPlugin {
         app.add_observer(on_open_shape_editor)
             .add_observer(on_save_shape_editor)
             .add_observer(on_cancel_shape_editor)
+            .add_observer(on_delete_shape_editor)
             .add_systems(
                 Update,
                 (
@@ -88,6 +89,62 @@ impl Plugin for ShapeEditorPlugin {
                 ),
             );
     }
+}
+
+// 1. 在 CancelShapeEditorEvent 下方新增事件
+#[derive(Event)]
+pub(super) struct DeleteShapeEditorEvent;
+
+// 3. 在 on_cancel_shape_editor 下方新增處理函式
+fn on_delete_shape_editor(
+    _trigger: On<DeleteShapeEditorEvent>,
+    mut commands: Commands,
+    ed_q: Query<(Entity, &ShapeEditorWindow)>,
+    mut arrows: Query<(
+        Entity,
+        &mut CanvasArrow,
+        Option<&crate::canvas::arrow::ArrowHeadVisual>,
+        Option<&crate::canvas::arrow::ArrowLabelVisual>,
+        Option<&crate::canvas::arrow::ArrowLineVisual>,
+    )>,
+    mut portal_q: Query<(&mut Node, &DropdownPortal)>,
+) {
+    close_all_dropdowns(&mut portal_q, None);
+
+    for (win_ent, ed) in &ed_q {
+        let target_shape = ed.shape_entity;
+
+        // 清理所有連接到此 Shape 的箭頭
+        for (arrow_ent, mut arrow, heads, lbl, lines) in &mut arrows {
+            let had_target = arrow.nodes.iter().any(|n| n.entity == target_shape);
+            if !had_target {
+                continue;
+            }
+            arrow.nodes.retain(|n| n.entity != target_shape);
+            if arrow.nodes.len() < 2 {
+                if let Some(h) = heads {
+                    for &he in &h.0 {
+                        safe_despawn(&mut commands, he);
+                    }
+                }
+                if let Some(l) = lbl {
+                    safe_despawn(&mut commands, l.0);
+                }
+                if let Some(ln) = lines {
+                    for &le in &ln.0 {
+                        safe_despawn(&mut commands, le);
+                    }
+                }
+                safe_despawn(&mut commands, arrow_ent);
+            }
+        }
+
+        // 銷毀 Shape 本體（連同子節點文字與外框）及編輯視窗
+        safe_despawn(&mut commands, target_shape);
+        safe_despawn(&mut commands, win_ent);
+    }
+
+    commands.queue(sync_d2_code_in_world);
 }
 
 pub(super) fn validate_shape_for_save(shape: &CanvasShape) -> Result<(), &'static str> {
