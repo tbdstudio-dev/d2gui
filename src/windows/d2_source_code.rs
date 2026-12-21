@@ -11,8 +11,8 @@ use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, spawn
 use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
 use crate::ui::UiRootEntity;
 use graph_to_code::{
-    build_d2_source_string, on_canvas_arrow_added, on_canvas_direction_inserted,
-    on_canvas_shape_added, on_canvas_vars_inserted,
+    on_canvas_arrow_added, on_canvas_direction_inserted, on_canvas_shape_added,
+    on_canvas_vars_inserted,
 };
 
 #[derive(Component)]
@@ -72,19 +72,20 @@ fn init_d2_source_code_window(
     mut commands: Commands,
     ui_root: Res<UiRootEntity>,
     mut state: ResMut<D2SourceState>,
-    all_dirs: Query<&CanvasDirection>,
-    all_vars: Query<&CanvasVars>,
-    all_shapes: Query<&CanvasShape>,
-    all_arrows: Query<&CanvasArrow>,
+    _all_dirs: Query<&CanvasDirection>,
+    _all_vars: Query<&CanvasVars>,
+    _all_shapes: Query<&CanvasShape>,
+    _all_arrows: Query<&CanvasArrow>,
 ) {
     let env = VutEnvironment::default();
     let drag_boundary = ui_root.0;
 
-    let initial_code = build_d2_source_string(&all_dirs, &all_vars, &all_shapes, &all_arrows);
-    if !initial_code.is_empty() {
-        state.code = initial_code;
-    } else if state.code.is_empty() {
-        state.code = "範例".to_string();
+    // 嘗試從 localStorage 載入儲存的 d2 source code
+    let loaded_code = crate::canvas::import::get_saved_d2_code();
+    if !loaded_code.is_empty() {
+        state.code = loaded_code;
+    } else {
+        state.code = "".to_string();
     }
 
     let code_snapshot = state.code.clone();
@@ -92,6 +93,27 @@ fn init_d2_source_code_window(
     commands.entity(drag_boundary).with_children(|root| {
         spawn_d2_source_window(root, &env, drag_boundary, &code_snapshot);
     });
+}
+
+fn sync_textarea_to_state(
+    area_q: Query<&ImeInputBox, (With<D2SourceCodeTextArea>, Changed<ImeInputBox>)>,
+    mut state: ResMut<D2SourceState>,
+) {
+    for input in &area_q {
+        if state.code != input.value {
+            state.code = input.value.clone();
+        }
+
+        // 使用網頁端的 localStorage API 進行持久化儲存
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(window) = web_sys::window() {
+                if let Ok(Some(storage)) = window.local_storage() {
+                    let _ = storage.set("vut_d2_source_code", &input.value);
+                }
+            }
+        }
+    }
 }
 
 pub fn spawn_d2_source_window(
@@ -227,17 +249,6 @@ fn handle_textarea_enter_key(
         input.just_focused = true;
         if let Ok(mut text) = text_q.get_mut(input.text_entity) {
             text.0 = input.value.clone();
-        }
-    }
-}
-
-fn sync_textarea_to_state(
-    area_q: Query<&ImeInputBox, (With<D2SourceCodeTextArea>, Changed<ImeInputBox>)>,
-    mut state: ResMut<D2SourceState>,
-) {
-    for input in &area_q {
-        if state.code != input.value {
-            state.code = input.value.clone();
         }
     }
 }

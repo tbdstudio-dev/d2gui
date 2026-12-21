@@ -30,8 +30,8 @@ opt-level = 3
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = [
     "console",
+    "Storage",
     "Window",
-    "Document",
     "Element",
     "HtmlElement",
     "HtmlAnchorElement",

@@ -161,13 +161,24 @@ pub fn import_d2_code_to_canvas(
     }
 }
 
+/// 從 localStorage 讀取儲存的 D2 source code
+pub fn get_saved_d2_code() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (|| {
+            let window = web_sys::window()?;
+            let storage = window.local_storage().ok()??;
+            storage.get("vut_d2_source_code").ok()?
+        })()
+        .unwrap_or_default()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        "".to_string()
+    }
+}
+
 pub fn spawn_initial_canvas(mut commands: Commands, arrow_assets: Res<ArrowHeadAssets>) {
-    let initial_d2_code = r#"
-id3: "User"
-id2: "Order"
-id1: "Product"
-id3 -> id2
-id2 -> id3
-"#;
-    import_d2_code_to_canvas(&mut commands, &arrow_assets, initial_d2_code, None, None);
+    let loaded_code = get_saved_d2_code();
+    import_d2_code_to_canvas(&mut commands, &arrow_assets, &loaded_code, None, None);
 }
