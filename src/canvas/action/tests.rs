@@ -92,7 +92,7 @@ fn queued_actions_and_import_are_atomic() {
     q.apply(&mut w);
     let (e, _) = shape(&mut w, "b");
     DeleteShape(e).apply(&mut w);
-    check_arrow(&mut w, &["a", "c"]);
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
     Undo.apply(&mut w);
     check_arrow(&mut w, &["a", "b", "c"]);
     assert!(import::parse("a -- b").is_none());
@@ -109,6 +109,20 @@ fn queued_actions_and_import_are_atomic() {
     assert!(w.query::<&CanvasVars>().iter(&w).next().is_none());
     Undo.apply(&mut w);
     assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 0);
+}
+
+#[test]
+fn deleting_an_endpoint_removes_whole_chains_but_keeps_independent_arrows() {
+    let mut w = setup();
+    Import(import::parse("a -> b -> c\nc -> b -> a\nb -> c").unwrap()).apply(&mut w);
+    let (a, _) = shape(&mut w, "a");
+    DeleteShape(a).apply(&mut w);
+    check_arrow(&mut w, &["b", "c"]);
+    assert_eq!(w.resource::<D2SourceState>().code.matches("->").count(), 1);
+    Undo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 3);
+    Redo.apply(&mut w);
+    check_arrow(&mut w, &["b", "c"]);
 }
 
 #[test]

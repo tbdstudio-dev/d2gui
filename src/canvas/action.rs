@@ -259,9 +259,8 @@ impl CanvasAction {
                     return false;
                 }
                 let mut remove = Vec::new();
-                for (id, mut arrow) in world.query::<(Entity, &mut CanvasArrow)>().iter_mut(world) {
-                    arrow.nodes.retain(|n| n.entity != e);
-                    if arrow.nodes.len() < 2 {
+                for (id, arrow) in world.query::<(Entity, &CanvasArrow)>().iter(world) {
+                    if arrow.nodes.iter().any(|node| node.entity == e) {
                         remove.push(id);
                     }
                 }
