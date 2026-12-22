@@ -58,9 +58,10 @@ pub struct CanvasShape {
 #[derive(Component)]
 pub struct ShapeTitleText;
 
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct ShapeAssets {
     pub unit_rect: Handle<Mesh>,
+    pub header_mat: Handle<ColorMaterial>,
     pub body_mat: Handle<ColorMaterial>,
     pub border_mat: Handle<ColorMaterial>,
 }
@@ -72,6 +73,7 @@ pub fn setup_shape_assets(
 ) {
     commands.insert_resource(ShapeAssets {
         unit_rect: meshes.add(Rectangle::new(1.0, 1.0)),
+        header_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.28, 0.56, 0.90))),
         body_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.14, 0.17, 0.23))),
         border_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.32, 0.38, 0.48))),
     });
@@ -134,14 +136,10 @@ fn bring_shape_to_front(
     }
 }
 
-#[derive(Component, Clone, Copy)]
-pub struct HeaderColor(pub Color);
-
 pub fn spawn_draggable_shape(
     commands: &mut Commands,
     position: Vec2,
     size: Vec2,
-    header_color: Color,
     id: &str,
     label: &str,
     kind: &str,
@@ -161,7 +159,6 @@ pub fn spawn_draggable_shape(
                 icon: None,
                 style: ShapeStyle::default(),
             },
-            HeaderColor(header_color),
             Sprite {
                 color: Color::NONE,
                 custom_size: Some(size),
@@ -180,17 +177,12 @@ pub fn spawn_draggable_shape(
         if world.get_entity(ent).is_err() {
             return;
         }
-        let unit_rect = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Rectangle::new(1.0, 1.0));
-        let (body_mat, border_mat, header_mat) = {
-            let mut materials = world.resource_mut::<Assets<ColorMaterial>>();
-            (
-                materials.add(ColorMaterial::from_color(Color::srgb(0.14, 0.17, 0.23))),
-                materials.add(ColorMaterial::from_color(Color::srgb(0.32, 0.38, 0.48))),
-                materials.add(ColorMaterial::from_color(header_color)),
-            )
-        };
+        let ShapeAssets {
+            unit_rect,
+            body_mat,
+            border_mat,
+            header_mat,
+        } = world.resource::<ShapeAssets>().clone();
 
         let header_y = (size.y - header_h) * 0.5;
         let divider_y = size.y * 0.5 - header_h;

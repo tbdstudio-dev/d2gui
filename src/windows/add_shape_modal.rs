@@ -47,7 +47,6 @@ pub(super) struct ConfirmAddShapeEvent;
 pub struct AddShapeDraft {
     pub shape_kind_index: usize,
     pub default_size: Vec2,
-    pub color_index: usize,
 }
 
 impl Default for AddShapeDraft {
@@ -55,7 +54,6 @@ impl Default for AddShapeDraft {
         Self {
             shape_kind_index: 0,
             default_size: DEFAULT_SHAPE_SIZE,
-            color_index: 0,
         }
     }
 }

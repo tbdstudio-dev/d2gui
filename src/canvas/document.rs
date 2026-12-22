@@ -3,7 +3,7 @@ use super::{
     CanvasDirection, CanvasShape, CanvasVars,
     arrow::{ArrowDirection, ArrowStyle},
 };
-use bevy::prelude::{Color, Vec3};
+use bevy::prelude::Vec3;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CanvasDocument {
@@ -20,7 +20,6 @@ pub struct ShapeData {
     pub shape: CanvasShape,
     /// Canvas X/Y and stacking depth Z.
     pub position: Vec3,
-    pub header_color: Color,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -22,17 +22,9 @@ impl Plugin for ActionPlugin {
 pub(super) struct DragState(pub Option<(Entity, Vec2)>);
 
 pub enum CanvasAction {
-    AddShape {
-        shape: CanvasShape,
-        position: Vec2,
-        color: Color,
-    },
+    AddShape { shape: CanvasShape, position: Vec2 },
     Connect(Vec<ArrowNode>),
-    Move {
-        id: String,
-        from: Vec2,
-        to: Vec2,
-    },
+    Move { id: String, from: Vec2, to: Vec2 },
     PreviewShape(Entity, CanvasShape),
     PreviewArrow(Entity, CanvasArrow),
     Save,
@@ -229,11 +221,7 @@ impl CanvasAction {
     fn edit(self, world: &mut World) -> bool {
         use CanvasAction::*;
         match self {
-            AddShape {
-                shape,
-                position,
-                color,
-            } => {
+            AddShape { shape, position } => {
                 if world
                     .query::<&CanvasShape>()
                     .iter(world)
@@ -246,7 +234,6 @@ impl CanvasAction {
                     &mut commands,
                     position,
                     shape.size,
-                    color,
                     &shape.id,
                     &shape.label,
                     &shape.kind,

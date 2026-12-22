@@ -12,8 +12,7 @@ pub use direction::{CanvasDirection, D2Direction};
 
 pub use import::spawn_initial_canvas;
 pub use shape::{
-    CanvasShape, DEFAULT_SHAPE_SIZE, OpenShapeEditorEvent, ShapeAssets, ShapeSpawnCounter,
-    spawn_draggable_shape,
+    CanvasShape, DEFAULT_SHAPE_SIZE, OpenShapeEditorEvent, ShapeSpawnCounter, spawn_draggable_shape,
 };
 pub use vars::{CanvasVars, D2LayoutEngine, D2Var};
 

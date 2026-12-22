@@ -26,7 +26,7 @@ pub(super) fn on_create_shape(
     _trigger: On<ConfirmAddShapeEvent>,
     mut commands: Commands,
     mut counter: ResMut<ShapeSpawnCounter>,
-    mut draft: ResMut<AddShapeDraft>,
+    draft: Res<AddShapeDraft>,
     modal_q: Query<Entity, With<AddShapeModalOverlay>>,
     modal_input_q: Query<&ImeInputBox, With<AddShapeNameInput>>,
     modal_id_input_q: Query<&ImeInputBox, With<AddShapeIdInput>>,
@@ -98,17 +98,8 @@ pub(super) fn on_create_shape(
 
     let idx = counter.0;
     counter.0 += 1;
-    draft.color_index = idx % 4;
 
     let offset = (idx % 6) as f32 * 28.0 - 60.0;
-    let palette = [
-        Color::srgb(0.32, 0.62, 0.96),
-        Color::srgb(0.95, 0.48, 0.36),
-        Color::srgb(0.36, 0.80, 0.56),
-        Color::srgb(0.85, 0.55, 0.95),
-    ];
-    let color = palette[draft.color_index];
-
     commands.queue(CanvasAction::AddShape {
         shape: CanvasShape {
             id: clean_id,
@@ -119,7 +110,6 @@ pub(super) fn on_create_shape(
             style: default(),
         },
         position: Vec2::new(offset, -offset * 0.6),
-        color,
     });
     close_all_dropdowns(&mut node_queries.p1(), None);
     for e in &modal_q {

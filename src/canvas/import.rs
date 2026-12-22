@@ -103,14 +103,6 @@ pub(crate) fn spawn_import(
         shapes: parsed_shapes,
         arrows: parsed_arrows,
     } = graph;
-    let palette = [
-        Color::srgb(0.28, 0.56, 0.90),
-        Color::srgb(0.88, 0.42, 0.32),
-        Color::srgb(0.28, 0.72, 0.50),
-        Color::srgb(0.62, 0.44, 0.88),
-        Color::srgb(0.86, 0.64, 0.24),
-    ];
-
     let count = parsed_shapes.len();
     let spacing_x = 165.0;
     let start_x = -((count.saturating_sub(1) as f32) * spacing_x) * 0.5;
@@ -120,18 +112,10 @@ pub(crate) fn spawn_import(
     for (idx, (id, label, kind)) in parsed_shapes.into_iter().enumerate() {
         let x = start_x + idx as f32 * spacing_x;
         let y = if idx % 2 == 0 { 20.0 } else { -20.0 };
-        let color = palette[idx % palette.len()];
         let z = (idx + 1) as f32 * 10.0;
 
-        let ent = spawn_draggable_shape(
-            commands,
-            Vec2::new(x, y),
-            default_size,
-            color,
-            &id,
-            &label,
-            &kind,
-        );
+        let ent =
+            spawn_draggable_shape(commands, Vec2::new(x, y), default_size, &id, &label, &kind);
         commands.entity(ent).insert(Transform::from_xyz(x, y, z));
         id_to_entity.push((id, ent));
     }

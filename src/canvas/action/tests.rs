@@ -11,6 +11,9 @@ fn setup() -> World {
     world.init_resource::<Assets<Mesh>>();
     world.init_resource::<Assets<ColorMaterial>>();
     world
+        .run_system_once(super::super::setup_shape_assets)
+        .unwrap();
+    world
         .run_system_once(super::super::setup_arrow_assets)
         .unwrap();
     world
@@ -185,7 +188,6 @@ fn add_connect_edit_delete_arrow() {
                 style: default(),
             },
             position: Vec2::ZERO,
-            color: Color::WHITE,
         }
         .apply(&mut w);
     }

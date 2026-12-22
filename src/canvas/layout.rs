@@ -92,6 +92,8 @@ mod tests {
         w.init_resource::<D2SourceState>();
         w.init_resource::<Assets<Mesh>>();
         w.init_resource::<Assets<ColorMaterial>>();
+        w.run_system_once(crate::canvas::setup_shape_assets)
+            .unwrap();
         w.run_system_once(setup_arrow_assets).unwrap();
         CanvasAction::Import(import::parse("a: A").unwrap()).apply(&mut w);
         w

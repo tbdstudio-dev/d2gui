@@ -1,5 +1,4 @@
 use super::*;
-use crate::canvas::shape::HeaderColor;
 use std::collections::HashMap;
 
 use crate::canvas::document::{ArrowData, ShapeData};
@@ -8,12 +7,11 @@ impl CanvasDocument {
     pub(in crate::canvas) fn capture(world: &mut World) -> Self {
         Self {
             shapes: world
-                .query::<(&CanvasShape, &Transform, &HeaderColor)>()
+                .query::<(&CanvasShape, &Transform)>()
                 .iter(world)
-                .map(|(s, t, c)| ShapeData {
+                .map(|(s, t)| ShapeData {
                     shape: s.clone(),
                     position: t.translation,
-                    header_color: c.0,
                 })
                 .collect(),
             arrows: world
@@ -38,17 +36,11 @@ impl CanvasDocument {
         let mut ids = HashMap::new();
         world.resource_scope(|world, assets: Mut<ArrowHeadAssets>| {
             let mut commands = world.commands();
-            for ShapeData {
-                shape,
-                position,
-                header_color,
-            } in self.shapes
-            {
+            for ShapeData { shape, position } in self.shapes {
                 let e = spawn_draggable_shape(
                     &mut commands,
                     position.truncate(),
                     shape.size,
-                    header_color,
                     &shape.id,
                     &shape.label,
                     &shape.kind,
