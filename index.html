@@ -80,7 +80,12 @@
         target: "*",
         animateInterval: 1200,
       });
-      return await window._d2Instance.render(result.diagram, result.renderOptions);
+      const svg = await window._d2Instance.render(result.diagram, result.renderOptions);
+      // Animated export can return non-SVG data when there are no frames,
+      // including diagrams containing only layout or theme settings.
+      if (typeof svg === "string" && svg.includes("<svg")) return svg;
+      const single = await window._d2Instance.compile(code);
+      return await window._d2Instance.render(single.diagram, single.renderOptions);
     };
 
     // D2 uses positioned syntax tokens and MathJax paths that the canvas text
