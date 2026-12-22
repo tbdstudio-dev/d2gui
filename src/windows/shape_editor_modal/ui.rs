@@ -1,4 +1,5 @@
 use super::ShapeEditorErrorText;
+use crate::canvas::shape::structured_kind;
 use crate::canvas::{CanvasShape, OpenShapeEditorEvent};
 use crate::ime_input::spawn_ime_input;
 use crate::ui::UiRootEntity;
@@ -38,7 +39,15 @@ pub(super) fn on_open_shape_editor(
 
     let env = VutEnvironment::default();
 
-    let win_w = 420.0_f32;
+    let specialized = structured_kind(&shape.kind);
+    let win_w = if specialized.is_some() {
+        window_q
+            .single()
+            .map(|win| (win.width() - 32.).clamp(340., 680.))
+            .unwrap_or(680.)
+    } else {
+        420.0
+    };
     let (center_x, top_y, max_win_h) = if let Ok(win) = window_q.single() {
         (
             ((win.width() - win_w) * 0.5).max(16.0),
@@ -70,17 +79,25 @@ pub(super) fn on_open_shape_editor(
             },
             ThemedStyle::glass(3),
             GlassSurface::frosted(3),
-            ZIndex(30),
+            ZIndex(300),
         ))
         .with_children(|win| {
-            spawn_editor_header(win, &env, &shape.id);
-            spawn_editor_body(win, &env, shape);
+            spawn_editor_header(
+                win,
+                &env,
+                &format!("Edit {} · {}", specialized.unwrap_or("Shape"), shape.id),
+            );
+            if specialized.is_some() {
+                super::members::spawn(win, &env, shape, max_win_h);
+            } else {
+                spawn_editor_body(win, &env, shape);
+            }
             spawn_editor_footer(win, &env);
         });
     });
 }
 
-fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment, shape_id: &str) {
+fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment, title: &str) {
     win.spawn(Node {
         width: Val::Percent(100.0),
         padding: UiRect::vertical(Val::Px(4.0)),
@@ -115,7 +132,7 @@ fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment, sha
     )
     .with_children(|header| {
         header.spawn((
-            Text::new(format!("Edit Shape: {shape_id}")),
+            Text::new(title),
             TextFont {
                 font_size: FontSize::Px(16.0),
                 ..default()
@@ -203,30 +220,45 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, shape
                 ShapeKindDropdownLabel,
                 move |menu| {
                     for &kind in SHAPE_KINDS {
-                        spawn_dropdown_option(menu, kind, move |cmds| {
-                            cmds.queue(move |world: &mut World| {
-                                let target = world
-                                    .query::<&ShapeEditorWindow>()
-                                    .iter(world)
-                                    .next()
-                                    .map(|w| w.shape_entity);
-                                if let Some(ent) = target {
-                                    if let Some(mut sh) = world.get::<CanvasShape>(ent).cloned() {
-                                        sh.kind = kind.to_string();
-                                        sh.style.sanitize_for_kind(kind);
-                                        crate::canvas::action::CanvasAction::PreviewShape(ent, sh)
+                        spawn_dropdown_option(
+                            menu,
+                            structured_kind(kind).unwrap_or(kind),
+                            move |cmds| {
+                                cmds.queue(move |world: &mut World| {
+                                    let target = world
+                                        .query::<&ShapeEditorWindow>()
+                                        .iter(world)
+                                        .next()
+                                        .map(|w| w.shape_entity);
+                                    if let Some(ent) = target {
+                                        if let Some(mut sh) = world.get::<CanvasShape>(ent).cloned()
+                                        {
+                                            sh.kind = kind.to_string();
+                                            sh.style.sanitize_for_kind(kind);
+                                            let specialized = structured_kind(kind).is_some();
+                                            if specialized {
+                                                sh.size = crate::canvas::shape::STRUCTURED_SIZE;
+                                                sh.icon = None;
+                                            }
+                                            crate::canvas::action::CanvasAction::PreviewShape(
+                                                ent, sh,
+                                            )
                                             .apply(world);
+                                            if specialized {
+                                                world.commands().trigger(OpenShapeEditorEvent(ent));
+                                            }
+                                        }
                                     }
-                                }
-                                if let Some(mut txt) = world
-                                    .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
-                                    .iter_mut(world)
-                                    .next()
-                                {
-                                    txt.0 = kind.to_string();
-                                }
-                            });
-                        });
+                                    if let Some(mut txt) = world
+                                        .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
+                                        .iter_mut(world)
+                                        .next()
+                                    {
+                                        txt.0 = structured_kind(kind).unwrap_or(kind).to_string();
+                                    }
+                                });
+                            },
+                        );
                     }
                 },
             );

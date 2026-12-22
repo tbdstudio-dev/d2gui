@@ -202,12 +202,10 @@ pub fn sync_d2_svg_on_window_resize(
 
     for (t, mut t_node, mut t_font) in &mut text_q {
         let size = t.orig_font_size * scale;
-        let shape_w = 120.0 * scale;
         let cx = offset_x + (t.orig_x - slot.vb_x) * scale;
         let cy = offset_y + (t.orig_y - slot.vb_y) * scale;
         t_font.font_size = FontSize::Px(size);
-        t_node.width = Val::Px(shape_w);
-        t_node.left = Val::Px(cx - shape_w * 0.5);
+        t_node.left = Val::Px(cx);
         t_node.top = Val::Px(cy - size * 0.8);
     }
 
@@ -299,7 +297,6 @@ pub fn rebuild_d2_svg_stage(
 
         for t in texts {
             let size = t.font_size * scale;
-            let shape_w = 120.0 * scale;
             let cx = offset_x + (t.x - vb_x) * scale;
             let cy = offset_y + (t.y - vb_y) * scale;
             stage.spawn((
@@ -313,12 +310,12 @@ pub fn rebuild_d2_svg_stage(
                     font_size: FontSize::Px(size),
                     ..default()
                 },
-                TextColor(Color::srgb_u8(0x0A, 0x0F, 0x25)),
-                TextLayout::justify(Justify::Center),
+                TextColor(t.color),
+                TextLayout::no_wrap(),
+                UiTransform::from_translation(Val2::percent(t.anchor_offset, 0.)),
                 Node {
                     position_type: PositionType::Absolute,
-                    width: Val::Px(shape_w),
-                    left: Val::Px(cx - shape_w * 0.5),
+                    left: Val::Px(cx),
                     top: Val::Px(cy - size * 0.8),
                     ..default()
                 },

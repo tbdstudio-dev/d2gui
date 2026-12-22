@@ -102,6 +102,9 @@ pub(super) fn sync_editor_to_canvas_shape(
     let Ok(before) = shapes.get(ed.shape_entity) else {
         return;
     };
+    if crate::canvas::shape::structured_kind(&before.kind).is_some() {
+        return;
+    }
     let mut shape = before.clone();
     let mut fill_on = false;
     let mut fill_hex = None;

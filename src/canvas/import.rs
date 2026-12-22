@@ -1,97 +1,175 @@
 use super::{
-    ArrowNode,
+    ArrowNode, CanvasShape,
     arrow::{ArrowHeadAssets, spawn_canvas_arrow},
+    shape::{Member, structured_kind},
     spawn_draggable_shape,
 };
 use bevy::prelude::*;
 
 #[derive(Default)]
 pub(crate) struct ParsedGraph {
-    shapes: Vec<(String, String, String)>,
+    shapes: Vec<CanvasShape>,
     arrows: Vec<(Vec<String>, Option<String>)>,
 }
 
-pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
-    let mut parsed_shapes: Vec<(String, String, String)> = Vec::new();
-    let mut parsed_arrows: Vec<(Vec<String>, Option<String>)> = Vec::new();
-    let mut brace_depth: i32 = 0;
-
-    for raw_line in d2_code.lines() {
-        let line = raw_line.trim();
-        let open_count = line.chars().filter(|&c| c == '{').count() as i32;
-        let close_count = line.chars().filter(|&c| c == '}').count() as i32;
-
-        if brace_depth == 0 && !line.is_empty() && !line.starts_with('#') {
-            if line.contains("->") {
-                let (chain_part, label_opt) = if let Some((lhs, rhs)) = line.split_once(':') {
-                    let lbl = rhs
-                        .trim()
-                        .split('{')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"')
-                        .replace("\\\"", "\"");
-                    (lhs.trim(), if lbl.is_empty() { None } else { Some(lbl) })
-                } else {
-                    (line.split('{').next().unwrap_or("").trim(), None)
-                };
-
-                let ids: Vec<String> = chain_part
-                    .split("->")
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-
-                if ids.len() >= 2 {
-                    for id in &ids {
-                        if !parsed_shapes.iter().any(|(eid, _, _)| eid == id) {
-                            parsed_shapes.push((id.clone(), id.clone(), "rectangle".to_string()));
-                        }
-                    }
-                    parsed_arrows.push((ids, label_opt));
+// Split at one nesting level, keeping quoted types and constraint blocks intact.
+fn statements(text: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut comment = false;
+    for ch in text.chars().chain(['\n']) {
+        if comment {
+            if ch != '\n' {
+                continue;
+            }
+            comment = false;
+        }
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+        } else {
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '#' if current
+                    .rsplit(['\n', ';'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .is_empty() =>
+                {
+                    comment = true;
+                    continue;
                 }
-            } else if !line.contains("<-") && !line.contains("--") {
-                if let Some((lhs, rhs)) = line.split_once(':') {
-                    let id = lhs.trim();
-                    let rhs = rhs.trim();
-                    if !id.is_empty() && id != "direction" && id != "vars" && !id.contains('.') {
-                        let mut kind = "rectangle".to_string();
-                        let label_part =
-                            if let Some((before_brace, inside_brace)) = rhs.split_once('{') {
-                                let inner = inside_brace.trim_end_matches('}').trim();
-                                if let Some((_, k_val)) = inner.split_once("shape:") {
-                                    let parsed_k = k_val.trim().trim_matches('"');
-                                    if !parsed_k.is_empty() {
-                                        kind = parsed_k.to_string();
-                                    }
-                                }
-                                before_brace.trim()
-                            } else {
-                                rhs
-                            };
-
-                        let label = if label_part.is_empty() {
-                            id.to_string()
-                        } else {
-                            label_part.trim_matches('"').replace("\\\"", "\"")
-                        };
-
-                        if !parsed_shapes.iter().any(|(eid, _, _)| eid == id) {
-                            parsed_shapes.push((id.to_string(), label, kind));
-                        }
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                '\n' | ';' if depth == 0 => {
+                    if !current.trim().is_empty() {
+                        result.push(current.trim().to_owned());
                     }
+                    current.clear();
+                    continue;
                 }
+                _ => {}
             }
         }
-
-        brace_depth = (brace_depth + open_count - close_count).max(0);
+        current.push(ch);
     }
+    result
+}
 
-    (!parsed_shapes.is_empty()).then_some(ParsedGraph {
-        shapes: parsed_shapes,
-        arrows: parsed_arrows,
-    })
+fn value(raw: &str) -> String {
+    let raw = raw.trim();
+    serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn block(rhs: &str) -> (&str, &str) {
+    if let Some(inner) = rhs.trim_end().strip_suffix('}')
+        && let Some((label, body)) = inner.split_once('{')
+    {
+        (label.trim(), body)
+    } else {
+        (rhs.trim(), "")
+    }
+}
+
+fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
+    let (label, body) = block(rhs);
+    let properties = statements(body);
+    let entries: Vec<_> = properties
+        .iter()
+        .filter_map(|line| line.split_once(':'))
+        .map(|(k, v)| (k.trim(), v.trim()))
+        .collect();
+    let mut kind = entries
+        .iter()
+        .find(|(k, _)| *k == "shape")
+        .map(|(_, v)| value(v))
+        .unwrap_or_else(|| "rectangle".into());
+    if kind == "sql_table" {
+        kind = "sql-table".into();
+    }
+    let mut shape = CanvasShape::new(
+        id.into(),
+        if label.is_empty() {
+            id.into()
+        } else {
+            value(label)
+        },
+        kind,
+    );
+    if structured_kind(&shape.kind).is_some() {
+        for (key, rhs) in entries {
+            if key == "shape" || key.starts_with("style.") || key == "icon" {
+                continue;
+            }
+            let (ty, attrs) = block(rhs);
+            let constraint = statements(attrs)
+                .iter()
+                .find_map(|line| {
+                    let (key, val) = line.split_once(':')?;
+                    (key.trim() == "constraint").then(|| value(val))
+                })
+                .unwrap_or_default();
+            shape.members.push(Member {
+                name: value(key),
+                ty: value(ty),
+                constraint,
+            });
+        }
+    }
+    shape
+}
+
+pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
+    let mut graph = ParsedGraph::default();
+    for line in statements(d2_code) {
+        let (head, label) = line.split_once(':').unwrap_or((&line, ""));
+        let head = head.trim();
+        if head.contains("->") {
+            let ids: Vec<String> = block(head)
+                .0
+                .split("->")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if ids.len() < 2 {
+                continue;
+            }
+            for id in &ids {
+                if !graph.shapes.iter().any(|s| s.id == *id) {
+                    graph
+                        .shapes
+                        .push(CanvasShape::new(id.clone(), id.clone(), "rectangle".into()));
+                }
+            }
+            let label = value(block(label).0);
+            graph
+                .arrows
+                .push((ids, (!label.is_empty()).then_some(label)));
+        } else if line.contains(':')
+            && !matches!(head, "" | "direction" | "vars")
+            && !head.contains('.')
+            && !head.contains("<-")
+            && !head.contains("--")
+        {
+            let shape = parse_shape(head, label);
+            if let Some(existing) = graph.shapes.iter_mut().find(|s| s.id == head) {
+                *existing = shape;
+            } else {
+                graph.shapes.push(shape);
+            }
+        }
+    }
+    (!graph.shapes.is_empty()).then_some(graph)
 }
 
 pub(crate) fn spawn_import(
@@ -100,22 +178,20 @@ pub(crate) fn spawn_import(
     graph: ParsedGraph,
 ) {
     let ParsedGraph {
-        shapes: parsed_shapes,
+        shapes,
         arrows: parsed_arrows,
     } = graph;
-    let count = parsed_shapes.len();
-    let spacing_x = 165.0;
-    let start_x = -((count.saturating_sub(1) as f32) * spacing_x) * 0.5;
-    let default_size = super::shape::DEFAULT_SHAPE_SIZE;
-    let mut id_to_entity: Vec<(String, Entity)> = Vec::with_capacity(count);
-
-    for (idx, (id, label, kind)) in parsed_shapes.into_iter().enumerate() {
-        let x = start_x + idx as f32 * spacing_x;
-        let y = if idx % 2 == 0 { 20.0 } else { -20.0 };
-        let z = (idx + 1) as f32 * 10.0;
-
-        let ent =
-            spawn_draggable_shape(commands, Vec2::new(x, y), default_size, &id, &label, &kind);
+    let mut left = -(shapes.iter().map(|s| s.size.x).sum::<f32>()
+        + 35. * shapes.len().saturating_sub(1) as f32)
+        * 0.5;
+    let mut id_to_entity = Vec::with_capacity(shapes.len());
+    for (idx, shape) in shapes.into_iter().enumerate() {
+        let x = left + shape.size.x * 0.5;
+        left += shape.size.x + 35.;
+        let y = if idx % 2 == 0 { 20. } else { -20. };
+        let z = (idx + 1) as f32 * 10.;
+        let id = shape.id.clone();
+        let ent = spawn_draggable_shape(commands, Vec2::new(x, y), shape);
         commands.entity(ent).insert(Transform::from_xyz(x, y, z));
         id_to_entity.push((id, ent));
     }

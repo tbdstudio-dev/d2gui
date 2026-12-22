@@ -4,11 +4,13 @@ use bevy::sprite::Anchor;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
 use std::fmt;
+mod member;
 mod style;
 use super::CanvasToolMode;
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
+pub use member::{Member, structured_kind};
 use std::sync::atomic::{AtomicU32, Ordering};
 use style::ShapeStyle;
 
@@ -16,6 +18,8 @@ pub const DEFAULT_SHAPE_SIZE: Vec2 = Vec2::new(130.0, 90.0);
 
 pub const SHAPE_KINDS: &[&str] = &[
     "rectangle",
+    "sql-table",
+    "class",
     "square",
     "circle",
     "oval",
@@ -32,8 +36,6 @@ pub const SHAPE_KINDS: &[&str] = &[
     "page",
     "document",
     "image",
-    "class",
-    "sql_table",
 ];
 
 static SPAWN_Z_STEP: AtomicU32 = AtomicU32::new(10);
@@ -53,6 +55,7 @@ pub struct CanvasShape {
     pub size: Vec2,
     pub icon: Option<String>,
     pub style: ShapeStyle,
+    pub members: Vec<Member>,
 }
 
 #[derive(Component)]
@@ -79,9 +82,72 @@ pub fn setup_shape_assets(
     });
 }
 
+impl CanvasShape {
+    pub fn new(id: String, label: String, kind: String) -> Self {
+        let size = if structured_kind(&kind).is_some() {
+            STRUCTURED_SIZE
+        } else {
+            DEFAULT_SHAPE_SIZE
+        };
+        Self {
+            id,
+            label,
+            kind,
+            size,
+            icon: None,
+            style: default(),
+            members: vec![],
+        }
+    }
+
+    fn body_text(&self) -> String {
+        let Some(title) = structured_kind(&self.kind) else {
+            return format!("+ id: {}", self.id);
+        };
+        let mut lines = vec![format!("{title}  /  {}", self.id)];
+        for m in self.members.iter().take(4) {
+            lines.push(m.summary());
+        }
+        if self.members.len() > 4 {
+            lines.push(format!("+ {} more", self.members.len() - 4));
+        }
+        lines
+            .into_iter()
+            .map(|l| {
+                let mut width = 0;
+                for (index, c) in l.char_indices() {
+                    width += if c.is_ascii() { 1 } else { 2 };
+                    if width > 36 {
+                        return format!("{}...", &l[..index]);
+                    }
+                }
+                l
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+pub const STRUCTURED_SIZE: Vec2 = Vec2::new(254., 142.);
+#[derive(Component)]
+struct ShapeBodyText;
+
 impl fmt::Display for CanvasShape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let escaped = self.label.replace('"', "\\\"");
+        if structured_kind(&self.kind).is_some() {
+            let kind = if self.kind == "class" {
+                "class"
+            } else {
+                "sql-table"
+            };
+            writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
+            writeln!(f, "  shape: {kind}")?;
+            for member in &self.members {
+                writeln!(f, "  {member}")?;
+            }
+            self.style.write_d2_fields(f, "  ")?;
+            return write!(f, "}}");
+        }
         let has_custom_kind = !self.kind.is_empty() && self.kind != "rectangle";
         let has_icon = self.icon.as_deref().is_some_and(|s| !s.trim().is_empty());
         let has_style = !self.style.is_empty();
@@ -139,26 +205,12 @@ fn bring_shape_to_front(
 pub fn spawn_draggable_shape(
     commands: &mut Commands,
     position: Vec2,
-    size: Vec2,
-    id: &str,
-    label: &str,
-    kind: &str,
+    shape: CanvasShape,
 ) -> Entity {
-    let header_h = 24.0_f32.min(size.y * 0.4);
-    let border_thickness = 1.5;
-    let id_str = id.to_string();
-    let label_str = label.to_string();
-
+    let size = shape.size;
     let ent = commands
         .spawn((
-            CanvasShape {
-                id: id_str.clone(),
-                label: label_str.clone(),
-                kind: kind.into(),
-                size,
-                icon: None,
-                style: ShapeStyle::default(),
-            },
+            shape,
             Sprite {
                 color: Color::NONE,
                 custom_size: Some(size),
@@ -173,83 +225,123 @@ pub fn spawn_draggable_shape(
         .observe(on_shape_click_for_connect)
         .id();
 
-    commands.queue(move |world: &mut World| {
-        if world.get_entity(ent).is_err() {
-            return;
-        }
-        let ShapeAssets {
-            unit_rect,
-            body_mat,
-            border_mat,
-            header_mat,
-        } = world.resource::<ShapeAssets>().clone();
-
-        let header_y = (size.y - header_h) * 0.5;
-        let divider_y = size.y * 0.5 - header_h;
-        let body_top_y = divider_y - 8.0;
-        let body_left_x = -size.x * 0.5 + 10.0;
-
-        world.commands().entity(ent).with_children(|parent| {
-            parent.spawn((
-                Mesh2d(unit_rect.clone()),
-                MeshMaterial2d(border_mat.clone()),
-                Transform::from_xyz(0.0, 0.0, -0.1).with_scale(Vec3::new(
-                    size.x + border_thickness * 2.0,
-                    size.y + border_thickness * 2.0,
-                    1.0,
-                )),
-                Pickable::IGNORE,
-            ));
-
-            parent.spawn((
-                Mesh2d(unit_rect.clone()),
-                MeshMaterial2d(body_mat),
-                Transform::from_xyz(0.0, 0.0, 0.0).with_scale(size.extend(1.0)),
-                Pickable::IGNORE,
-            ));
-
-            parent.spawn((
-                Mesh2d(unit_rect.clone()),
-                MeshMaterial2d(header_mat),
-                Transform::from_xyz(0.0, header_y, 0.1)
-                    .with_scale(Vec3::new(size.x, header_h, 1.0)),
-                Pickable::IGNORE,
-            ));
-
-            parent.spawn((
-                Mesh2d(unit_rect),
-                MeshMaterial2d(border_mat),
-                Transform::from_xyz(0.0, divider_y, 0.2).with_scale(Vec3::new(size.x, 1.5, 1.0)),
-                Pickable::IGNORE,
-            ));
-
-            parent.spawn((
-                ShapeTitleText,
-                Text2d::new(label_str),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Transform::from_xyz(0.0, header_y, 0.3),
-                Pickable::IGNORE,
-            ));
-
-            parent.spawn((
-                Text2d::new(format!("+ id: {id_str}")),
-                TextFont {
-                    font_size: FontSize::Px(12.0),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.78, 0.84, 0.92)),
-                Anchor::TOP_LEFT,
-                Transform::from_xyz(body_left_x, body_top_y, 0.3),
-                Pickable::IGNORE,
-            ));
-        });
-    });
-
+    commands.queue(move |world: &mut World| spawn_visuals(world, ent));
     ent
+}
+
+pub(super) fn refresh_shape(world: &mut World, ent: Entity, shape: CanvasShape) {
+    let resized = world
+        .get::<CanvasShape>(ent)
+        .is_some_and(|old| old.size != shape.size);
+    let children = world
+        .get::<Children>(ent)
+        .map(|c| c.iter().collect::<Vec<_>>())
+        .unwrap_or_default();
+    if resized {
+        for child in children {
+            world.despawn(child);
+        }
+        if let Some(mut sprite) = world.get_mut::<Sprite>(ent) {
+            sprite.custom_size = Some(shape.size);
+        }
+        world.entity_mut(ent).insert(shape);
+        spawn_visuals(world, ent);
+    } else {
+        for child in children {
+            let text = if world.get::<ShapeTitleText>(child).is_some() {
+                shape.label.clone()
+            } else if world.get::<ShapeBodyText>(child).is_some() {
+                shape.body_text()
+            } else {
+                continue;
+            };
+            if let Some(mut t) = world.get_mut::<Text2d>(child) {
+                t.0 = text;
+            }
+        }
+        world.entity_mut(ent).insert(shape);
+    }
+}
+
+fn spawn_visuals(world: &mut World, ent: Entity) {
+    let Some(shape) = world.get::<CanvasShape>(ent) else {
+        return;
+    };
+    let size = shape.size;
+    let header_h = 24.0_f32.min(size.y * 0.4);
+    let border_thickness = 1.5;
+    let label_str = shape.label.clone();
+    let body = shape.body_text();
+    let ShapeAssets {
+        unit_rect,
+        body_mat,
+        border_mat,
+        header_mat,
+    } = world.resource::<ShapeAssets>().clone();
+
+    let header_y = (size.y - header_h) * 0.5;
+    let divider_y = size.y * 0.5 - header_h;
+    let body_top_y = divider_y - 8.0;
+    let body_left_x = -size.x * 0.5 + 10.0;
+
+    world.commands().entity(ent).with_children(|parent| {
+        parent.spawn((
+            Mesh2d(unit_rect.clone()),
+            MeshMaterial2d(border_mat.clone()),
+            Transform::from_xyz(0.0, 0.0, -0.1).with_scale(Vec3::new(
+                size.x + border_thickness * 2.0,
+                size.y + border_thickness * 2.0,
+                1.0,
+            )),
+            Pickable::IGNORE,
+        ));
+
+        parent.spawn((
+            Mesh2d(unit_rect.clone()),
+            MeshMaterial2d(body_mat),
+            Transform::from_xyz(0.0, 0.0, 0.0).with_scale(size.extend(1.0)),
+            Pickable::IGNORE,
+        ));
+
+        parent.spawn((
+            Mesh2d(unit_rect.clone()),
+            MeshMaterial2d(header_mat),
+            Transform::from_xyz(0.0, header_y, 0.1).with_scale(Vec3::new(size.x, header_h, 1.0)),
+            Pickable::IGNORE,
+        ));
+
+        parent.spawn((
+            Mesh2d(unit_rect),
+            MeshMaterial2d(border_mat),
+            Transform::from_xyz(0.0, divider_y, 0.2).with_scale(Vec3::new(size.x, 1.5, 1.0)),
+            Pickable::IGNORE,
+        ));
+
+        parent.spawn((
+            ShapeTitleText,
+            Text2d::new(label_str),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            Transform::from_xyz(0.0, header_y, 0.3),
+            Pickable::IGNORE,
+        ));
+
+        parent.spawn((
+            ShapeBodyText,
+            Text2d::new(body),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.78, 0.84, 0.92)),
+            Anchor::TOP_LEFT,
+            Transform::from_xyz(body_left_x, body_top_y, 0.3),
+            Pickable::IGNORE,
+        ));
+    });
 }
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,

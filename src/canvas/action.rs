@@ -178,18 +178,7 @@ impl CanvasAction {
                 }
                 h.preview
                     .get_or_insert_with(|| Box::new(CanvasDocument::capture(world)));
-                let children = world
-                    .get::<Children>(e)
-                    .map(|c| c.iter().collect::<Vec<_>>())
-                    .unwrap_or_default();
-                for child in children {
-                    if world.get::<shape::ShapeTitleText>(child).is_some()
-                        && let Some(mut text) = world.get_mut::<Text2d>(child)
-                    {
-                        text.0 = shape.label.clone();
-                    }
-                }
-                world.entity_mut(e).insert(shape);
+                shape::refresh_shape(world, e, shape);
                 sync_source(world);
             }
             PreviewArrow(e, arrow) => {
@@ -230,15 +219,7 @@ impl CanvasAction {
                     return false;
                 }
                 let mut commands = world.commands();
-                let e = spawn_draggable_shape(
-                    &mut commands,
-                    position,
-                    shape.size,
-                    &shape.id,
-                    &shape.label,
-                    &shape.kind,
-                );
-                commands.entity(e).insert(shape);
+                spawn_draggable_shape(&mut commands, position, shape);
             }
             Connect(nodes) => {
                 if nodes.len() < 2

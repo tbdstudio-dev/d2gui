@@ -100,15 +100,12 @@ pub(super) fn on_create_shape(
     counter.0 += 1;
 
     let offset = (idx % 6) as f32 * 28.0 - 60.0;
+    let mut shape = CanvasShape::new(clean_id, display_label, shape_kind);
+    if shape.kind == "image" {
+        shape.icon = Some(raw_icon);
+    }
     commands.queue(CanvasAction::AddShape {
-        shape: CanvasShape {
-            id: clean_id,
-            label: display_label,
-            icon: (shape_kind == "image" && !raw_icon.is_empty()).then_some(raw_icon),
-            kind: shape_kind,
-            size: draft.default_size,
-            style: default(),
-        },
+        shape,
         position: Vec2::new(offset, -offset * 0.6),
     });
     close_all_dropdowns(&mut node_queries.p1(), None);

@@ -1,3 +1,4 @@
+use crate::canvas::shape::structured_kind;
 use bevy::picking::events::{PointerClick, PointerDrag, PointerPress};
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -164,14 +165,14 @@ fn spawn_modal_body(card: &mut ChildSpawnerCommands, env: &VutEnvironment, curre
     spawn_dropdown(
         card,
         env,
-        current_label,
+        structured_kind(current_label).unwrap_or(current_label),
         304.0,
         304.0,
-        None,
+        Some(240.0),
         ShapeKindDropdownLabel,
         |menu| {
             for (idx, &kind) in SHAPE_KINDS.iter().enumerate() {
-                spawn_dropdown_option(menu, kind, move |cmds| {
+                spawn_dropdown_option(menu, structured_kind(kind).unwrap_or(kind), move |cmds| {
                     cmds.queue(move |world: &mut World| {
                         if let Some(mut d) = world.get_resource_mut::<AddShapeDraft>() {
                             d.shape_kind_index = idx;
@@ -181,7 +182,7 @@ fn spawn_modal_body(card: &mut ChildSpawnerCommands, env: &VutEnvironment, curre
                             .iter_mut(world)
                             .next()
                         {
-                            txt.0 = kind.to_string();
+                            txt.0 = structured_kind(kind).unwrap_or(kind).to_string();
                         }
                         // 只有選擇 "image" 時才顯示 Icon URL 輸入框
                         if let Some(mut sec_node) = world

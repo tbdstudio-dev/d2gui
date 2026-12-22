@@ -1,4 +1,7 @@
-use bevy::math::Vec2;
+use bevy::{
+    math::Vec2,
+    prelude::{Color, Srgba},
+};
 use std::collections::HashMap;
 
 pub(super) struct SvgText {
@@ -6,6 +9,8 @@ pub(super) struct SvgText {
     pub(super) y: f32,
     pub(super) font_size: f32,
     pub(super) content: String,
+    pub(super) anchor_offset: f32,
+    pub(super) color: Color,
 }
 
 fn attr_str<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
@@ -60,7 +65,13 @@ pub(super) fn extract_svg_texts(svg: &str) -> Vec<SvgText> {
         let Some(close) = body.find("</text>") else {
             break;
         };
-        let content = body[..close].trim().to_string();
+        let content = body[..close]
+            .trim()
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
         let style = attr_str(open, "style").unwrap_or("");
         let font_size = attr_f32(open, "font-size")
             .or_else(|| {
@@ -69,7 +80,20 @@ pub(super) fn extract_svg_texts(svg: &str) -> Vec<SvgText> {
             .unwrap_or(16.0);
 
         if let (Some(x), Some(y)) = (attr_f32(open, "x"), attr_f32(open, "y")) {
+            let anchor_offset =
+                match style_val(style, "text-anchor").or_else(|| attr_str(open, "text-anchor")) {
+                    Some("start") => 0.,
+                    Some("end") => -100.,
+                    _ => -50.,
+                };
+            let color = style_val(style, "fill")
+                .or_else(|| attr_str(open, "fill"))
+                .and_then(|v| Srgba::hex(v).ok())
+                .map(Color::Srgba)
+                .unwrap_or(Color::srgb_u8(0x0A, 0x0F, 0x25));
             out.push(SvgText {
+                anchor_offset,
+                color,
                 x,
                 y,
                 font_size,
@@ -505,4 +529,19 @@ fn parse_path_points(d: &str) -> Vec<Vec2> {
     nums.chunks_exact(2)
         .map(|pair| Vec2::new(pair[0], pair[1]))
         .collect()
+}
+
+#[test]
+fn table_and_class_text_preserve_colors_and_alignment() {
+    let texts = extract_svg_texts(
+        r##"<text x="100" y="30" fill="#FFFFFF" style="text-anchor:middle;font-size:24px">MyClass</text>
+        <text x="30" y="60" style="text-anchor:start">field</text>
+        <text x="200" y="60" style="text-anchor:end">List&lt;int&gt;</text>"##,
+    );
+    assert_eq!(texts.len(), 3);
+    assert_eq!(texts[0].color, Color::srgb_u8(255, 255, 255));
+    assert_eq!(texts[0].anchor_offset, -50.);
+    assert_eq!(texts[1].anchor_offset, 0.);
+    assert_eq!(texts[2].anchor_offset, -100.);
+    assert_eq!(texts[2].content, "List<int>");
 }

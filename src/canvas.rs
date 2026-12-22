@@ -11,9 +11,7 @@ pub use arrow::{ArrowNode, CanvasArrow, OpenArrowEditorEvent};
 pub use direction::{CanvasDirection, D2Direction};
 
 pub use import::spawn_initial_canvas;
-pub use shape::{
-    CanvasShape, DEFAULT_SHAPE_SIZE, OpenShapeEditorEvent, ShapeSpawnCounter, spawn_draggable_shape,
-};
+pub use shape::{CanvasShape, OpenShapeEditorEvent, ShapeSpawnCounter, spawn_draggable_shape};
 pub use vars::{CanvasVars, D2LayoutEngine, D2Var};
 
 use arrow::{detect_arrow_click, setup_arrow_assets, update_and_draw_canvas_arrows};

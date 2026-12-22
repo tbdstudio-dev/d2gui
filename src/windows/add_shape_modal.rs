@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use bevy::prelude::*;
 
+use crate::canvas::CanvasShape;
 pub(super) use crate::canvas::shape::SHAPE_KINDS;
-use crate::canvas::{CanvasShape, DEFAULT_SHAPE_SIZE};
 use crate::windows::BlockingModal;
 
 #[derive(Component)]
@@ -43,19 +43,9 @@ pub(super) struct CancelAddShapeEvent;
 #[derive(Event)]
 pub(super) struct ConfirmAddShapeEvent;
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, Default)]
 pub struct AddShapeDraft {
     pub shape_kind_index: usize,
-    pub default_size: Vec2,
-}
-
-impl Default for AddShapeDraft {
-    fn default() -> Self {
-        Self {
-            shape_kind_index: 0,
-            default_size: DEFAULT_SHAPE_SIZE,
-        }
-    }
 }
 
 pub struct AddShapeModalPlugin;

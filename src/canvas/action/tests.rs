@@ -193,14 +193,7 @@ fn add_connect_edit_delete_arrow() {
     let mut w = setup();
     for id in ["a", "b"] {
         AddShape {
-            shape: CanvasShape {
-                id: id.into(),
-                label: id.into(),
-                size: DEFAULT_SHAPE_SIZE,
-                kind: "rectangle".into(),
-                icon: None,
-                style: default(),
-            },
+            shape: CanvasShape::new(id.into(), id.into(), "rectangle".into()),
             position: Vec2::ZERO,
         }
         .apply(&mut w);
@@ -262,4 +255,51 @@ fn document_round_trip_preserves_layout_styles_loops_and_raw_source() {
     assert_ne!(old_a, shape(&mut w, "a").0);
     check_arrow(&mut w, &["a", "b", "a"]);
     assert_eq!(CanvasDocument::capture(&mut w), document);
+}
+
+#[test]
+fn class_and_table_survive_import_edit_history_and_reload() {
+    let mut w = setup();
+    let input = r#"MyClass -> my_table
+MyClass: {
+    shape: class
+    field: "[]string"
+    method(a uint64): (x, y int)
+}
+my_table: {
+    shape: sql-table
+    # The id field becomes a map {type: int; constraint: primary-key}
+    id: int {constraint: primary-key}
+    last_updated: timestamp with time zone
+}"#;
+    Import(import::parse(input).unwrap()).apply(&mut w);
+    let (e, _) = shape(&mut w, "MyClass");
+    let class = w.get::<CanvasShape>(e).unwrap().clone();
+    assert_eq!(class.members.len(), 2);
+    assert_eq!(class.members[0].ty, "[]string");
+    assert_eq!(class.members[1].name, "method(a uint64)");
+    assert_eq!(class.members[1].ty, "(x, y int)");
+    let (t, _) = shape(&mut w, "my_table");
+    let mut table = w.get::<CanvasShape>(t).unwrap().clone();
+    assert_eq!(table.members.len(), 2);
+    assert_eq!(table.members[0].constraint, "primary-key");
+    assert_eq!(table.members[1].ty, "timestamp with time zone");
+    let source = w.resource::<D2SourceState>().code.clone();
+    assert!(source.contains("field: \"[]string\""));
+    assert!(source.contains("id: int {constraint: primary-key}"));
+    table.members[1].name = "modified".into();
+    PreviewShape(t, table.clone()).apply(&mut w);
+    Save.apply(&mut w);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, source);
+    Redo.apply(&mut w);
+    let code = w.resource::<D2SourceState>().code.clone();
+    assert!(code.contains("modified: timestamp with time zone"));
+    let mut reloaded = setup();
+    Import(import::parse(&code.replace("sql-table", "sql_table")).unwrap()).apply(&mut reloaded);
+    let (a, _) = shape(&mut reloaded, "MyClass");
+    let (b, _) = shape(&mut reloaded, "my_table");
+    assert_eq!(reloaded.get::<CanvasShape>(a), Some(&class));
+    assert_eq!(reloaded.get::<CanvasShape>(b), Some(&table));
+    check_arrow(&mut reloaded, &["MyClass", "my_table"]);
 }

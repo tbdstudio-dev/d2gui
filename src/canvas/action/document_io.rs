@@ -37,18 +37,12 @@ impl CanvasDocument {
         world.resource_scope(|world, assets: Mut<ArrowHeadAssets>| {
             let mut commands = world.commands();
             for ShapeData { shape, position } in self.shapes {
-                let e = spawn_draggable_shape(
-                    &mut commands,
-                    position.truncate(),
-                    shape.size,
-                    &shape.id,
-                    &shape.label,
-                    &shape.kind,
-                );
-                ids.insert(shape.id.clone(), e);
+                let id = shape.id.clone();
+                let e = spawn_draggable_shape(&mut commands, position.truncate(), shape);
+                ids.insert(id, e);
                 commands
                     .entity(e)
-                    .insert((shape, Transform::from_translation(position)));
+                    .insert(Transform::from_translation(position));
             }
             for arrow in self.arrows {
                 let nodes = arrow

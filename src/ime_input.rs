@@ -149,7 +149,7 @@ fn handle_mouse_focus_click(
             Entity,
             &ComputedNode,
             &UiGlobalTransform,
-            Option<&GlobalZIndex>,
+            &bevy::ui::ComputedStackIndex,
         ),
         With<ImeInputBox>,
     >,
@@ -171,9 +171,9 @@ fn handle_mouse_focus_click(
 
     let scale = window.scale_factor();
     let physical_cursor = cursor_pos * scale;
-    let mut best_hit: Option<(i32, Entity)> = None;
+    let mut best_hit: Option<(u32, Entity)> = None;
 
-    for (entity, computed, transform, global_z) in &box_q {
+    for (entity, computed, transform, stack) in &box_q {
         let size = computed.size();
         if size.x <= 0.0 || size.y <= 0.0 {
             continue;
@@ -188,7 +188,7 @@ fn handle_mouse_focus_click(
             && physical_cursor.y >= min.y
             && physical_cursor.y <= max.y
         {
-            let z = global_z.map(|g| g.0).unwrap_or(0);
+            let z = stack.0;
             if best_hit.map(|(best_z, _)| z >= best_z).unwrap_or(true) {
                 best_hit = Some((z, entity));
             }

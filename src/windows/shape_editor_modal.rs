@@ -1,3 +1,4 @@
+mod members;
 mod systems;
 mod ui;
 
@@ -109,6 +110,7 @@ fn on_save_shape_editor(
     mut commands: Commands,
     ed_q: Query<(Entity, &ShapeEditorWindow)>,
     shapes: Query<&CanvasShape>,
+    draft: members::Draft,
     mut node_queries: ParamSet<(
         Query<(&mut Text, &mut Node), With<ShapeEditorErrorText>>,
         Query<(&mut Node, &DropdownPortal)>,
@@ -119,12 +121,19 @@ fn on_save_shape_editor(
     };
 
     if let Ok(shape) = shapes.get(ed.shape_entity) {
-        if let Err(msg) = validate_shape_for_save(shape) {
-            if let Ok((mut txt, mut node)) = node_queries.p0().single_mut() {
-                txt.0 = msg.to_string();
-                node.display = Display::Flex;
+        let updated = validate_shape_for_save(shape)
+            .map_err(str::to_owned)
+            .and_then(|_| draft.read(shape));
+        match updated {
+            Ok(Some(next)) => commands.queue(CanvasAction::PreviewShape(ed.shape_entity, next)),
+            Ok(None) => {}
+            Err(msg) => {
+                if let Ok((mut txt, mut node)) = node_queries.p0().single_mut() {
+                    txt.0 = msg;
+                    node.display = Display::Flex;
+                }
+                return;
             }
-            return;
         }
     }
 
