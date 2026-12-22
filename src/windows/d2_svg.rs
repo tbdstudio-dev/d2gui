@@ -27,6 +27,10 @@ impl Plugin for SvgImgPlugin {
             .add_systems(Startup, init_svg_img_window)
             .add_plugins((d2_tool::D2Plugin,))
             .add_systems(Update, poll_fetched_d2_icons)
+            .add_systems(
+                PostUpdate,
+                resolve_svg_window_position.after(bevy::ui::UiSystems::Layout),
+            )
             .add_observer(on_toggle_d2_svg_window);
     }
 }
@@ -42,6 +46,40 @@ fn init_svg_img_window(mut commands: Commands, ui_root: Res<UiRootEntity>) {
 
 #[derive(Component)]
 pub struct D2SvgWindow;
+
+// VUT resize handles read left in logical pixels and fall back to zero for Auto.
+// Resolve the initial right inset once the workspace has its actual size.
+fn resolve_svg_window_position(
+    mut windows: Query<(&mut Node, &ComputedNode, &ChildOf), With<D2SvgWindow>>,
+    parents: Query<&ComputedNode>,
+) {
+    for (mut node, window, parent) in &mut windows {
+        if node.position_type != PositionType::Absolute || node.right == Val::Auto {
+            continue;
+        }
+        let Ok(boundary) = parents.get(parent.parent()) else {
+            continue;
+        };
+        let scale = window.inverse_scale_factor();
+        resolve_right_inset(
+            &mut node,
+            boundary.size().x * scale,
+            window.size().x * scale,
+        );
+    }
+}
+
+fn resolve_right_inset(node: &mut Node, boundary_width: f32, width: f32) {
+    let Val::Px(right) = node.right else { return };
+    if boundary_width <= 0. || width <= 0. {
+        return;
+    }
+    // Persistence may already have restored an explicit floating position.
+    if node.left == Val::Auto {
+        node.left = Val::Px((boundary_width - width - right).max(0.));
+    }
+    node.right = Val::Auto;
+}
 
 #[derive(Component)]
 pub struct D2SvgViewportSlot {
@@ -439,4 +477,44 @@ fn trigger_svg_download(filename: &str, svg_content: &str) {
     } else {
         info!("已將 SVG 儲存至本地檔案：{filename}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn first_svg_resize_keeps_the_floating_position() {
+    use vut::docking::controls::{SubWindowResizeEdge, apply_window_resize_delta};
+    let mut node = Node {
+        position_type: PositionType::Absolute,
+        right: Val::Px(24.),
+        width: Val::Px(INITIAL_WIN_W),
+        height: Val::Px(INITIAL_WIN_H),
+        ..default()
+    };
+    resolve_right_inset(&mut node, 0., 0.);
+    assert_eq!(node.left, Val::Auto);
+    let mut restored = node.clone();
+    restored.left = Val::Px(150.);
+    resolve_right_inset(&mut restored, 1440., INITIAL_WIN_W);
+    assert_eq!(restored.left, Val::Px(150.));
+    assert_eq!(restored.right, Val::Auto);
+
+    resolve_right_inset(&mut node, 1440., INITIAL_WIN_W);
+    let size = Vec2::new(INITIAL_WIN_W, INITIAL_WIN_H);
+    let delta = Vec2::splat(12.);
+    apply_window_resize_delta(
+        &mut node,
+        size,
+        Vec2::ONE,
+        SubWindowResizeEdge::SouthEast,
+        delta,
+    );
+    assert_eq!(node.left, Val::Px(892.));
+    apply_window_resize_delta(
+        &mut node,
+        size + delta,
+        Vec2::ONE,
+        SubWindowResizeEdge::West,
+        delta,
+    );
+    assert_eq!(node.left, Val::Px(904.));
 }
