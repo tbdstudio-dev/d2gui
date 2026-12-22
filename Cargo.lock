@@ -2349,6 +2349,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "ehttp",
+ "serde_json",
  "tracing",
  "vut",
  "vut-core",

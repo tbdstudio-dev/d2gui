@@ -1,7 +1,9 @@
 pub mod action;
 pub mod arrow;
 pub mod direction;
+pub mod document;
 pub mod import;
+mod layout;
 pub mod shape;
 pub mod vars;
 
@@ -31,6 +33,8 @@ pub struct CanvasPlugin;
 impl Plugin for CanvasPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(action::ActionPlugin)
+            .add_systems(Startup, layout::restore.after(spawn_initial_canvas))
+            .add_systems(Last, layout::save)
             .init_resource::<ShapeSpawnCounter>()
             .init_resource::<CanvasToolMode>()
             .add_systems(

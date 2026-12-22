@@ -116,7 +116,24 @@ pub fn spawn_canvas_arrow(
     nodes: Vec<ArrowNode>,
     label: Option<String>,
 ) -> Entity {
-    let seg_count = nodes.len().saturating_sub(1);
+    spawn_styled_arrow(
+        commands,
+        assets,
+        CanvasArrow {
+            nodes,
+            label,
+            direction: default(),
+            style: default(),
+        },
+    )
+}
+
+pub(super) fn spawn_styled_arrow(
+    commands: &mut Commands,
+    assets: &ArrowHeadAssets,
+    arrow: CanvasArrow,
+) -> Entity {
+    let seg_count = arrow.nodes.len().saturating_sub(1);
     let heads = (0..seg_count * 2)
         .map(|_| {
             commands
@@ -147,7 +164,7 @@ pub fn spawn_canvas_arrow(
 
     let lbl_ent = commands
         .spawn((
-            Text2d::new(label.clone().unwrap_or_default()),
+            Text2d::new(arrow.label.clone().unwrap_or_default()),
             TextFont {
                 font_size: FontSize::Px(13.0),
                 ..default()
@@ -161,12 +178,7 @@ pub fn spawn_canvas_arrow(
 
     let arrow_ent = commands
         .spawn((
-            CanvasArrow {
-                nodes,
-                label,
-                direction: ArrowDirection::default(),
-                style: ArrowStyle::default(),
-            },
+            arrow,
             ArrowHeadVisual(heads),
             ArrowLabelVisual(lbl_ent),
             ArrowLineVisual(lines),

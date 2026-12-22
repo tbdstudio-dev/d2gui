@@ -1,12 +1,12 @@
-mod snapshot;
+mod document_io;
 use super::arrow::{ArrowHeadAssets, spawn_canvas_arrow};
+use super::document::CanvasDocument;
 use super::*;
 use crate::ime_input::ImeInputBox;
 use crate::windows::{
     ActiveModalGuard,
     d2_source_code::{D2SourceCodeTextArea, D2SourceState, graph_to_code::build_d2_source_string},
 };
-use snapshot::Snapshot;
 use std::collections::VecDeque;
 
 pub struct ActionPlugin;
@@ -49,7 +49,7 @@ pub enum CanvasAction {
 }
 
 enum Entry {
-    Graph(Box<Snapshot>),
+    Document(Box<CanvasDocument>),
     Move { id: String, position: Vec2 },
 }
 
@@ -57,7 +57,7 @@ enum Entry {
 pub(crate) struct History {
     undo: VecDeque<Entry>,
     redo: Vec<Entry>,
-    preview: Option<Box<Snapshot>>,
+    preview: Option<Box<CanvasDocument>>,
 }
 impl History {
     pub fn is_previewing(&self) -> bool {
@@ -108,10 +108,10 @@ fn travel(world: &mut World, h: &mut History, redo: bool) {
         return;
     };
     let inverse = match entry {
-        Entry::Graph(snapshot) => {
-            let current = Snapshot::read(world);
-            snapshot.restore(world);
-            Entry::Graph(Box::new(current))
+        Entry::Document(document) => {
+            let current = CanvasDocument::capture(world);
+            document.restore(world);
+            Entry::Document(Box::new(current))
         }
         Entry::Move { id, position } => {
             let mut shapes = world.query::<(&CanvasShape, &mut Transform)>();
@@ -175,9 +175,9 @@ impl CanvasAction {
             }
             Save => {
                 if let Some(old) = h.preview.take()
-                    && *old != Snapshot::read(world)
+                    && *old != CanvasDocument::capture(world)
                 {
-                    h.push(Entry::Graph(old));
+                    h.push(Entry::Document(old));
                 }
             }
             PreviewShape(e, shape) => {
@@ -185,7 +185,7 @@ impl CanvasAction {
                     return;
                 }
                 h.preview
-                    .get_or_insert_with(|| Box::new(Snapshot::read(world)));
+                    .get_or_insert_with(|| Box::new(CanvasDocument::capture(world)));
                 let children = world
                     .get::<Children>(e)
                     .map(|c| c.iter().collect::<Vec<_>>())
@@ -205,7 +205,7 @@ impl CanvasAction {
                     return;
                 }
                 h.preview
-                    .get_or_insert_with(|| Box::new(Snapshot::read(world)));
+                    .get_or_insert_with(|| Box::new(CanvasDocument::capture(world)));
                 world.entity_mut(e).insert(arrow);
                 sync_source(world);
             }
@@ -213,14 +213,14 @@ impl CanvasAction {
                 let before = h
                     .preview
                     .take()
-                    .unwrap_or_else(|| Box::new(Snapshot::read(world)));
+                    .unwrap_or_else(|| Box::new(CanvasDocument::capture(world)));
                 if !action.edit(world) {
                     return;
                 }
                 world.flush();
                 sync_source(world);
-                if *before != Snapshot::read(world) {
-                    h.push(Entry::Graph(before));
+                if *before != CanvasDocument::capture(world) {
+                    h.push(Entry::Document(before));
                 }
             }
         }

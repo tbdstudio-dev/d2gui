@@ -223,3 +223,27 @@ fn add_connect_edit_delete_arrow() {
     Undo.apply(&mut w);
     assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
 }
+
+#[test]
+fn document_round_trip_preserves_layout_styles_loops_and_raw_source() {
+    let mut w = setup();
+    Import(import::parse("a -> b -> a").unwrap()).apply(&mut w);
+    Direction(D2Direction::Left).apply(&mut w);
+    Theme(3).apply(&mut w);
+    let (old_a, _) = shape(&mut w, "a");
+    w.get_mut::<Transform>(old_a).unwrap().translation = Vec3::new(15., -30., 70.);
+    w.get_mut::<CanvasShape>(old_a).unwrap().style.fill = Some("#336699".into());
+    {
+        let mut arrow = w.query::<&mut CanvasArrow>().single_mut(&mut w).unwrap();
+        arrow.direction = arrow::ArrowDirection::Bidirectional;
+        arrow.style.stroke_width = Some(4);
+        arrow.label = Some("loop".into());
+    }
+    w.resource_mut::<D2SourceState>().code = "# keep this comment\na -> b -> a".into();
+    let document = CanvasDocument::capture(&mut w);
+    assert_eq!(document.arrows[0].shape_ids, ["a", "b", "a"]);
+    document.clone().restore(&mut w);
+    assert_ne!(old_a, shape(&mut w, "a").0);
+    check_arrow(&mut w, &["a", "b", "a"]);
+    assert_eq!(CanvasDocument::capture(&mut w), document);
+}
