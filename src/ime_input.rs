@@ -1,6 +1,7 @@
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use bevy::prelude::*;
-use bevy::text::FontSize;
+use bevy::text::{ComputedTextBlock, FontSize};
+use parley::layout::{Affinity, Cursor};
 
 #[cfg(target_arch = "wasm32")]
 mod ime_bridge {
@@ -38,7 +39,17 @@ impl Plugin for ImeInputPlugin {
             )
             .add_systems(
                 Update,
-                (sync_ime_text, handle_fallback_typing, update_cursor_blink),
+                (
+                    sync_ime_text,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    handle_fallback_typing,
+                    update_cursor_blink,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                PostUpdate,
+                position_cursor.after(bevy::ui::UiSystems::PostLayout),
             );
     }
 }
@@ -49,7 +60,7 @@ pub struct ImeInputBox {
     pub just_focused: bool,
     pub text_entity: Entity,
     pub cursor_entity: Entity,
-    pub tail_entity: Entity,
+    pub cursor_byte: usize,
     pub value: String,
     pub blink_timer: f32,
 }
@@ -67,7 +78,6 @@ pub fn spawn_ime_input(
     let initial = initial_text.into();
     let mut text_entity = Entity::PLACEHOLDER;
     let mut cursor_entity = Entity::PLACEHOLDER;
-    let mut tail_entity = Entity::PLACEHOLDER;
 
     let box_entity = parent
         .spawn((
@@ -85,34 +95,21 @@ pub fn spawn_ime_input(
             Pickable::default(),
         ))
         .with_children(|box_node| {
-            text_entity = box_node
-                .spawn((
-                    ImeInputText,
-                    Text::new(initial.clone()),
-                    TextFont {
-                        font_size: FontSize::Px(16.0),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    Pickable::IGNORE,
-                ))
-                .with_children(|text_parent| {
-                    cursor_entity = text_parent
+            // Keep the measured text node a leaf so layout uses its intrinsic size.
+            box_node
+                .spawn(Node {
+                    width: Val::Percent(100.),
+                    ..default()
+                })
+                .with_children(|line| {
+                    text_entity = line
                         .spawn((
-                            ImeCursor,
-                            TextSpan::new("|"),
-                            TextFont {
-                                font_size: FontSize::Px(16.0),
+                            ImeInputText,
+                            Node {
+                                min_height: Val::Px(18.),
                                 ..default()
                             },
-                            TextColor(Color::srgba(0.45, 0.75, 1.0, 1.0)),
-                            Pickable::IGNORE,
-                        ))
-                        .id();
-
-                    tail_entity = text_parent
-                        .spawn((
-                            TextSpan::new(""),
+                            Text::new(initial.clone()),
                             TextFont {
                                 font_size: FontSize::Px(16.0),
                                 ..default()
@@ -121,8 +118,23 @@ pub fn spawn_ime_input(
                             Pickable::IGNORE,
                         ))
                         .id();
-                })
-                .id();
+                    cursor_entity = line
+                        .spawn((
+                            ImeCursor,
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(0.),
+                                top: Val::Px(0.),
+                                width: Val::Px(1.5),
+                                height: Val::Px(18.),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.45, 0.75, 1.)),
+                            Visibility::Hidden,
+                            Pickable::IGNORE,
+                        ))
+                        .id();
+                });
         })
         .id();
 
@@ -131,7 +143,7 @@ pub fn spawn_ime_input(
         just_focused: true,
         text_entity,
         cursor_entity,
-        tail_entity,
+        cursor_byte: initial.len(),
         value: initial,
         blink_timer: 0.0,
     });
@@ -261,7 +273,6 @@ fn sync_focus_state(
 fn sync_ime_text(
     mut box_q: Query<&mut ImeInputBox>,
     mut text_q: Query<&mut Text, With<ImeInputText>>,
-    mut span_q: Query<&mut TextSpan>,
 ) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -270,6 +281,7 @@ fn sync_ime_text(
                 continue;
             }
             if input.just_focused {
+                input.cursor_byte = input.value.len();
                 ime_bridge::notify_js_focus(&input.value);
                 input.just_focused = false;
                 continue;
@@ -283,34 +295,25 @@ fn sync_ime_text(
                 .map(|(i, _)| i)
                 .unwrap_or(current.len());
 
-            let before = &current[..byte_idx];
-            let after = &current[byte_idx..];
-
-            if let Ok(mut text) = text_q.get_mut(input.text_entity) {
-                if text.0 != before {
-                    text.0 = before.to_string();
-                    input.blink_timer = 0.0;
-                }
+            if input.cursor_byte != byte_idx || input.value != current {
+                input.cursor_byte = byte_idx;
+                input.blink_timer = 0.;
             }
-            if let Ok(mut tail) = span_q.get_mut(input.tail_entity) {
-                if tail.0 != after {
-                    tail.0 = after.to_string();
-                    input.blink_timer = 0.0;
-                }
-            }
-
-            // 只有當文字真的變動時才賦值，避免每幀觸發 Changed<ImeInputBox> 把 D2 防抖動不斷重置
             if input.value != current {
+                if let Ok(mut text) = text_q.get_mut(input.text_entity) {
+                    text.0.clone_from(&current);
+                }
                 input.value = current;
             }
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (&mut box_q, &mut text_q, &mut span_q);
+        let _ = (&mut box_q, &mut text_q);
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn handle_fallback_typing(
     mut key_events: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut box_q: Query<&mut ImeInputBox>,
@@ -332,12 +335,14 @@ fn handle_fallback_typing(
                     Key::Backspace => {
                         text.0.pop();
                         input.value = text.0.clone();
+                        input.cursor_byte = input.value.len();
                         input.blink_timer = 0.0;
                     }
                     Key::Character(ch) => {
                         if !ch.chars().all(|c| c.is_control()) {
                             text.0.push_str(ch.as_str());
                             input.value = text.0.clone();
+                            input.cursor_byte = input.value.len();
                             input.blink_timer = 0.0;
                         }
                     }
@@ -350,24 +355,79 @@ fn handle_fallback_typing(
 
 fn update_cursor_blink(
     time: Res<Time>,
-    mut box_q: Query<&mut ImeInputBox>,
-    mut cursor_q: Query<&mut TextColor, With<ImeCursor>>,
+    mut boxes: Query<&mut ImeInputBox>,
+    mut cursors: Query<&mut Visibility, With<ImeCursor>>,
 ) {
-    let visible_color = TextColor(Color::srgba(0.45, 0.75, 1.0, 1.0));
-    let hidden_color = TextColor(Color::srgba(0.45, 0.75, 1.0, 0.0));
-    for mut input in &mut box_q {
-        let Ok(mut color) = cursor_q.get_mut(input.cursor_entity) else {
+    for mut input in &mut boxes {
+        let Ok(mut visibility) = cursors.get_mut(input.cursor_entity) else {
             continue;
         };
+        if input.focused {
+            let timer = (input.blink_timer + time.delta_secs()) % 1.;
+            input.bypass_change_detection().blink_timer = timer;
+        }
+        visibility.set_if_neq(if input.focused && input.blink_timer < 0.5 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+// The cursor is an overlay. Moving it never splits or reshapes the text.
+fn position_cursor(
+    boxes: Query<&ImeInputBox>,
+    texts: Query<(&ComputedTextBlock, &ComputedNode), With<ImeInputText>>,
+    mut cursors: Query<&mut Node, With<ImeCursor>>,
+) {
+    for input in &boxes {
         if !input.focused {
-            *color = hidden_color;
             continue;
         }
-        input.blink_timer = (input.blink_timer + time.delta_secs()) % 1.0;
-        *color = if input.blink_timer < 0.5 {
-            visible_color
-        } else {
-            hidden_color
+        let Ok((block, node)) = texts.get(input.text_entity) else {
+            continue;
         };
+        let Ok(mut cursor) = cursors.get_mut(input.cursor_entity) else {
+            continue;
+        };
+        let layout = block.buffer();
+        let rect = Cursor::from_byte_index(layout, input.cursor_byte, Affinity::Downstream)
+            .geometry(layout, 1.);
+        let scale = node.inverse_scale_factor();
+        let left = Val::Px(rect.x0 as f32 * scale);
+        let top = Val::Px(rect.y0 as f32 * scale);
+        let height = Val::Px(((rect.y1 - rect.y0) as f32 * scale).max(16.));
+        if (cursor.left, cursor.top, cursor.height) != (left, top, height) {
+            cursor.left = left;
+            cursor.top = top;
+            cursor.height = height;
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn moving_caret_keeps_text_in_one_measured_leaf() {
+    let mut world = World::new();
+    let mut input_id = Entity::PLACEHOLDER;
+    world.commands().spawn_empty().with_children(|parent| {
+        input_id = spawn_ime_input(parent, "中🙂ab\n");
+    });
+    world.flush();
+    let input = world.get::<ImeInputBox>(input_id).unwrap();
+    let (text, caret) = (input.text_entity, input.cursor_entity);
+    assert!(world.get::<Children>(text).is_none());
+    assert_eq!(world.get::<ChildOf>(text), world.get::<ChildOf>(caret));
+    assert_eq!(
+        world.get::<Node>(caret).unwrap().position_type,
+        PositionType::Absolute
+    );
+    assert!(world.get::<TextSpan>(caret).is_none());
+    let mut schedule = Schedule::default();
+    schedule.add_systems(position_cursor);
+    for offset in [0, 3, 7, 10] {
+        world.get_mut::<ImeInputBox>(input_id).unwrap().cursor_byte = offset;
+        schedule.run(&mut world);
+        assert_eq!(world.get::<Text>(text).unwrap().0, "中🙂ab\n");
     }
 }

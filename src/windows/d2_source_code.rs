@@ -1,14 +1,15 @@
 pub mod graph_to_code;
 
-use bevy::input::keyboard::Key;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::picking::events::{PointerClick, PointerDrag, PointerOut, PointerOver};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
+#[cfg(not(target_arch = "wasm32"))]
+use {crate::ime_input::ImeInputText, bevy::input::keyboard::Key};
 
 use crate::canvas::{CanvasArrow, CanvasShape, CanvasVars, LayoutSettings, spawn_initial_canvas};
-use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
+use crate::ime_input::{ImeInputBox, spawn_ime_input};
 use crate::ui::UiRootEntity;
 #[derive(Component)]
 pub struct D2SourceWindow;
@@ -47,6 +48,7 @@ impl Plugin for D2SourceCodePlugin {
             .add_systems(
                 Update,
                 (
+                    #[cfg(not(target_arch = "wasm32"))]
                     handle_textarea_enter_key,
                     sync_textarea_to_state,
                     scroll_d2_source_viewport,
@@ -230,6 +232,7 @@ pub fn spawn_d2_source_window(
         });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn handle_textarea_enter_key(
     keys: Res<ButtonInput<Key>>,
     mut area_q: Query<&mut ImeInputBox, With<D2SourceCodeTextArea>>,
@@ -244,6 +247,7 @@ fn handle_textarea_enter_key(
             continue;
         }
         input.value.push('\n');
+        input.cursor_byte = input.value.len();
         input.blink_timer = 0.0;
         input.just_focused = true;
         if let Ok(mut text) = text_q.get_mut(input.text_entity) {
@@ -349,27 +353,24 @@ fn on_scroll_track_click(
 
 /// 只有當「文字內容」或「游標所在位置」真正改變時才自動跟隨捲動（延後 1 幀等 UI 排版更新完成）
 fn auto_scroll_on_focus_or_edit(
-    mut last_before_cursor: Local<String>,
+    mut last_cursor: Local<Option<(Entity, usize)>>,
     mut pending_scroll: Local<bool>,
     area_q: Query<&ImeInputBox, With<D2SourceCodeTextArea>>,
     mut viewport_q: Query<(&mut ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
-    text_q: Query<&Text, With<ImeInputText>>,
+    cursors: Query<&Node, With<crate::ime_input::ImeCursor>>,
 ) {
     let Ok(input) = area_q.single() else {
         return;
     };
     if !input.focused {
+        *last_cursor = None;
         *pending_scroll = false;
         return;
     }
 
-    let before_cursor = text_q
-        .get(input.text_entity)
-        .map(|t| t.0.as_str())
-        .unwrap_or(input.value.as_str());
-
-    if *last_before_cursor != before_cursor {
-        *last_before_cursor = before_cursor.to_string();
+    let current = Some((input.text_entity, input.cursor_byte));
+    if *last_cursor != current {
+        *last_cursor = current;
         // 先標記需要捲動，等下一幀 ComputedNode 更新出最新行高後再捲動
         *pending_scroll = true;
         return;
@@ -394,12 +395,14 @@ fn auto_scroll_on_focus_or_edit(
         return;
     }
 
-    let total_lines = input.value.split('\n').count().max(1) as f32;
-    let line_height = (content_h / total_lines).max(18.0);
-    let cursor_line = (before_cursor.matches('\n').count() + 1) as f32;
-
-    let cursor_bottom_y = cursor_line * line_height;
-    let cursor_top_y = (cursor_line - 1.0) * line_height;
+    let Ok(cursor) = cursors.get(input.cursor_entity) else {
+        return;
+    };
+    let (Val::Px(top), Val::Px(height)) = (cursor.top, cursor.height) else {
+        return;
+    };
+    let cursor_top_y = top + 10.;
+    let cursor_bottom_y = cursor_top_y + height;
     let padding = 28.0;
 
     if cursor_bottom_y > scroll_pos.y + view_h - padding {

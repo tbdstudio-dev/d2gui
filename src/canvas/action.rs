@@ -363,12 +363,10 @@ fn write_source(world: &mut World, code: String) {
     area.value = code.clone();
     area.blink_timer = 0.;
     area.just_focused = area.focused;
-    let (head, tail) = (area.text_entity, area.tail_entity);
-    if let Some(mut text) = world.get_mut::<Text>(head) {
+    area.cursor_byte = code.len();
+    let entity = area.text_entity;
+    if let Some(mut text) = world.get_mut::<Text>(entity) {
         text.0 = code;
-    }
-    if let Some(mut span) = world.get_mut::<TextSpan>(tail) {
-        span.0.clear();
     }
 }
 

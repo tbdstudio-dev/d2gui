@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+parley = { version = "0.11", default-features = false, features = ["std"] }
 bevy = { version = "0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_winit", "web", "webgpu",
     "keyboard", "mouse", "touch", "sprite_picking", "bevy_gizmos_render",
