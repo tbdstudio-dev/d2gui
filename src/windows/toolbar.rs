@@ -1,4 +1,4 @@
-pub mod direction;
+pub mod layout;
 pub mod tooltip;
 pub mod vars;
 
@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use bevy::text::FontSize;
 use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 
+use crate::canvas::shape::ShapeKind;
 use crate::canvas::{CanvasToolMode, ShapeSpawnCounter};
 use crate::ui::UiRootEntity;
 use crate::ui::dropdown::{DropdownOpened, DropdownPortal, close_all_dropdowns};
@@ -14,7 +15,6 @@ use crate::windows::{
     AddShapeModalOverlay, ImportD2ModalOverlay, add_shape_modal::AddShapeDraft,
     spawn_add_shape_modal, spawn_import_d2_modal,
 };
-use direction::spawn_direction_control;
 use tooltip::{
     GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
     update_global_tooltip,
@@ -42,6 +42,7 @@ impl Plugin for ToolbarPlugin {
                     update_global_tooltip,
                     sync_connect_tool_btn_visual,
                     sync_settings,
+                    layout::sync_controls,
                 ),
             )
             .add_observer(on_toggle_toolbar_window)
@@ -74,7 +75,7 @@ pub fn spawn_toolbar_window(
         .absolute()
         .left(Val::Px(24.0))
         .top(Val::Px(76.0))
-        .width(Val::Px(700.0))
+        .width(Val::Px(960.0))
         .height(Val::Px(92.0))
         .flex_grow(0.0)
         .spawn(root, env);
@@ -147,7 +148,7 @@ pub fn spawn_toolbar_window(
                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
                 ));
 
-                spawn_direction_control(row, env);
+                layout::spawn_controls(row, env, None, default());
                 spawn_vars_controls(row, env);
             });
         });
@@ -387,15 +388,16 @@ fn on_toggle_toolbar_window(
 }
 
 fn sync_settings(
-    dirs: Query<&crate::canvas::CanvasDirection>,
+    layouts: Query<&crate::canvas::LayoutSettings>,
+    shapes: Query<&crate::canvas::CanvasShape>,
     configs: Query<&crate::canvas::CanvasVars>,
-    direction: Query<Entity, With<direction::ToolbarDirectionLabel>>,
+    labels: Query<(Entity, &layout::LayoutLabel)>,
     theme: Query<Entity, With<vars::ToolbarThemeLabel>>,
     engine: Query<Entity, With<vars::ToolbarEngineLabel>>,
     sketch: Query<&Children, With<vars::VarsSketchBtn>>,
     mut texts: Query<&mut Text>,
 ) {
-    let dir = dirs.single().map(|d| d.direction).unwrap_or_default();
+    let root = layouts.single().copied().unwrap_or_default();
     let config = configs.single().ok();
     let value = |key| config.and_then(|v| v.get_d2_config(key));
     let mut update = |entity: Entity, label: &str| {
@@ -405,14 +407,28 @@ fn sync_settings(
             text.0 = label.into();
         }
     };
-    for e in &direction {
-        update(e, dir.as_d2());
+    for (e, label) in &labels {
+        let settings = if let Some(target) = label.target {
+            let Ok(shape) = shapes.get(target) else {
+                continue;
+            };
+            let ShapeKind::Basic(b) = &shape.kind else {
+                continue;
+            };
+            b.layout
+        } else {
+            root
+        };
+        update(e, &label.text(settings));
     }
     for e in &theme {
         update(e, &format!("Theme: {}", value("theme-id").unwrap_or("0")));
     }
     for e in &engine {
-        update(e, value("layout-engine").unwrap_or("dagre"));
+        update(
+            e,
+            &format!("Engine: {}", value("layout-engine").unwrap_or("dagre")),
+        );
     }
     for children in &sketch {
         for &e in children {

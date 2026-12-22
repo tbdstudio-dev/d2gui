@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 #[derive(Default)]
 pub(crate) struct ParsedGraph {
+    settings: super::LayoutSettings,
     shapes: Vec<CanvasShape>,
     arrows: Vec<ArrowData>,
 }
@@ -318,10 +319,27 @@ impl Parser {
                 (line.as_str(), "")
             };
             let head = head.trim();
+            if matches!(head, "layout" | "direction") {
+                let settings = if scope.is_empty() {
+                    &mut self.graph.settings
+                } else {
+                    let i = *self.paths.get(scope)?;
+                    let ShapeKind::Basic(basic) = &mut self.graph.shapes[i].kind else {
+                        return None;
+                    };
+                    &mut basic.layout
+                };
+                let value = rhs.trim().trim_matches('"');
+                if head == "layout" {
+                    settings.layout = Some(super::D2Layout::parse(value)?);
+                } else {
+                    settings.direction = Some(super::D2Direction::parse(value)?);
+                }
+                continue;
+            }
             if matches!(
                 head,
-                "" | "direction"
-                    | "vars"
+                "" | "vars"
                     | "shape"
                     | "icon"
                     | "label"
@@ -420,9 +438,13 @@ pub(crate) fn spawn_import(
     graph: ParsedGraph,
 ) {
     let ParsedGraph {
+        settings,
         mut shapes,
         arrows: parsed_arrows,
     } = graph;
+    if let Some(settings) = settings.explicit() {
+        commands.spawn(settings);
+    }
     let positions = if shapes.iter().any(|s| s.parent_id.is_some()) {
         super::container::initial_positions(&mut shapes)
     } else {

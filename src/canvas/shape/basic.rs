@@ -3,6 +3,7 @@ use std::fmt;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BasicShape {
     pub kind: BasicShapeKind,
+    pub layout: crate::canvas::LayoutSettings,
     pub icon: Option<String>,
     pub style: ShapeStyle,
 }
@@ -70,11 +71,11 @@ impl BasicShape {
         let has_icon = self.icon.as_deref().is_some_and(|s| !s.trim().is_empty());
         let has_style = !self.style.is_empty();
 
-        if !has_custom_kind && !has_icon && !has_style {
+        if !has_custom_kind && !has_icon && !has_style && self.layout.explicit().is_none() {
             return write!(f, "{}: \"{}\"", id, escaped);
         }
 
-        if has_custom_kind && !has_icon && !has_style {
+        if has_custom_kind && !has_icon && !has_style && self.layout.explicit().is_none() {
             return write!(
                 f,
                 "{}: \"{}\" {{ shape: {} }}",
@@ -85,6 +86,9 @@ impl BasicShape {
         }
 
         writeln!(f, "{}: \"{}\" {{", id, escaped)?;
+        for line in self.layout.to_string().lines() {
+            writeln!(f, "  {line}")?;
+        }
         if has_custom_kind {
             writeln!(f, "  shape: {}", self.kind.as_d2())?;
         }

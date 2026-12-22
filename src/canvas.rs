@@ -1,7 +1,7 @@
 pub mod action;
 pub mod arrow;
 pub(crate) mod container;
-pub mod direction;
+pub mod d2_layout;
 pub mod document;
 pub mod import;
 mod layout;
@@ -9,7 +9,7 @@ pub mod shape;
 pub mod vars;
 
 pub use arrow::{ArrowNode, CanvasArrow, OpenArrowEditorEvent};
-pub use direction::{CanvasDirection, D2Direction};
+pub use d2_layout::{D2Direction, D2Layout, LayoutSettings};
 
 pub use import::spawn_initial_canvas;
 pub use shape::{CanvasShape, OpenShapeEditorEvent, ShapeSpawnCounter, spawn_draggable_shape};

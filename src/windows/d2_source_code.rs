@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 
-use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, spawn_initial_canvas};
+use crate::canvas::{CanvasArrow, CanvasShape, CanvasVars, LayoutSettings, spawn_initial_canvas};
 use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
 use crate::ui::UiRootEntity;
 #[derive(Component)]
@@ -64,7 +64,7 @@ fn init_d2_source_code_window(
     mut commands: Commands,
     ui_root: Res<UiRootEntity>,
     mut state: ResMut<D2SourceState>,
-    _all_dirs: Query<&CanvasDirection>,
+    _all_layouts: Query<&LayoutSettings>,
     _all_vars: Query<&CanvasVars>,
     _all_shapes: Query<&CanvasShape>,
     _all_arrows: Query<&CanvasArrow>,

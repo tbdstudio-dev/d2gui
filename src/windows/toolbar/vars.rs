@@ -52,8 +52,8 @@ pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment)
     spawn_dropdown(
         row,
         env,
-        "dagre",
-        78.0,
+        "Engine: dagre",
+        124.0,
         110.0,
         None,
         ToolbarEngineLabel,

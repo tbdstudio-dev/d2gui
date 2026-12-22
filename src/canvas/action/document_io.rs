@@ -19,11 +19,7 @@ impl CanvasDocument {
                 .iter(world)
                 .map(ArrowData::from)
                 .collect(),
-            direction: world
-                .query::<&CanvasDirection>()
-                .iter(world)
-                .next()
-                .cloned(),
+            layout: world.query::<&LayoutSettings>().iter(world).next().cloned(),
             vars: world.query::<&CanvasVars>().iter(world).next().cloned(),
             source: world.resource::<D2SourceState>().code.clone(),
         }
@@ -31,7 +27,7 @@ impl CanvasDocument {
 
     pub(super) fn restore(self, world: &mut World) {
         clear_graph(world);
-        set_component(world, self.direction);
+        set_component(world, self.layout);
         set_component(world, self.vars);
         let mut ids = HashMap::new();
         world.resource_scope(|world, assets: Mut<ArrowHeadAssets>| {

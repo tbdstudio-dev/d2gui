@@ -1,17 +1,18 @@
 use bevy::prelude::*;
 
-use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars};
+use crate::canvas::{CanvasArrow, CanvasShape, CanvasVars, LayoutSettings};
 
 pub fn build_d2_source_string(
-    all_dirs: &Query<&CanvasDirection>,
+    all_layouts: &Query<&LayoutSettings>,
     all_vars: &Query<&CanvasVars>,
     all_shapes: &Query<&CanvasShape>,
     all_arrows: &Query<&CanvasArrow>,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
 
-    for dir in all_dirs {
-        lines.push(dir.to_string());
+    let sequence = all_layouts.iter().any(|s| s.sequence());
+    for settings in all_layouts {
+        lines.push(settings.to_string());
     }
     for vars in all_vars {
         lines.push(vars.to_string());
@@ -21,12 +22,31 @@ pub fn build_d2_source_string(
     fn emit<'a>(
         shape: &'a CanvasShape,
         prefix: &str,
+        in_sequence: bool,
         shapes: &[&'a CanvasShape],
         paths: &mut std::collections::HashMap<&'a str, String>,
     ) -> String {
         let path = format!("{prefix}{}", shape.id);
         paths.insert(&shape.id, path.clone());
-        let mut text = shape.to_string();
+        // Sequence diagrams own their entire subtree. Keep inactive settings
+        // in memory so changing the layout back restores them.
+        let mut sequence = in_sequence;
+        let mut text = match &shape.kind {
+            crate::canvas::shape::ShapeKind::Basic(b)
+                if in_sequence && b.layout.explicit().is_some() =>
+            {
+                let mut copy = shape.clone();
+                if let crate::canvas::shape::ShapeKind::Basic(b) = &mut copy.kind {
+                    b.layout = default();
+                }
+                copy.to_string()
+            }
+            crate::canvas::shape::ShapeKind::Basic(b) => {
+                sequence |= b.layout.sequence();
+                shape.to_string()
+            }
+            _ => shape.to_string(),
+        };
         let mut children = shapes
             .iter()
             .filter(|s| s.parent_id.as_ref() == Some(&shape.id))
@@ -38,7 +58,7 @@ pub fn build_d2_source_string(
                 text.push_str(" {");
             }
             for child in children {
-                let nested = emit(child, &format!("{path}."), shapes, paths);
+                let nested = emit(child, &format!("{path}."), sequence, shapes, paths);
                 for line in nested.lines() {
                     text.push_str("\n  ");
                     text.push_str(line);
@@ -49,7 +69,7 @@ pub fn build_d2_source_string(
         text
     }
     for shape in shapes.iter().filter(|s| s.parent_id.is_none()) {
-        lines.push(emit(shape, "", &shapes, &mut paths));
+        lines.push(emit(shape, "", sequence, &shapes, &mut paths));
     }
     for arrow in all_arrows {
         let mut qualified = arrow.clone();

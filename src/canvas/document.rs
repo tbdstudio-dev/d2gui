@@ -1,6 +1,6 @@
 //! In-memory canvas data. No ECS entity handles or render assets survive a rebuild.
 use super::{
-    CanvasDirection, CanvasShape, CanvasVars,
+    CanvasShape, CanvasVars, LayoutSettings,
     arrow::{ArrowDirection, ArrowStyle},
 };
 use bevy::prelude::Vec3;
@@ -9,7 +9,7 @@ use bevy::prelude::Vec3;
 pub struct CanvasDocument {
     pub shapes: Vec<ShapeData>,
     pub arrows: Vec<ArrowData>,
-    pub direction: Option<CanvasDirection>,
+    pub layout: Option<LayoutSettings>,
     pub vars: Option<CanvasVars>,
     // Keep hand-written D2 intact even when the canvas represents only a subset.
     pub source: String,

@@ -104,7 +104,7 @@ pub(super) fn on_open_shape_editor(
             }
             match &shape.kind {
                 ShapeKind::Basic(b) => {
-                    super::basic::spawn(win, &env, &shape.label, b, shape.is_container())
+                    super::basic::spawn(win, &env, &shape.label, b, shape.is_container(), shape_ent)
                 }
                 ShapeKind::Text(t) => super::text::spawn(win, &env, shape, t, max_win_h),
                 ShapeKind::Class(c) => super::class::spawn(win, &env, &shape.label, c, max_win_h),

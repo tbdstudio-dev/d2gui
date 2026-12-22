@@ -78,7 +78,11 @@ fn preview_cancel_save_and_branch() {
     assert_eq!(w.resource::<History>().undo.len(), 2);
     Undo.apply(&mut w);
     assert!(w.resource::<D2SourceState>().code.contains("original"));
-    Direction(D2Direction::Right).apply(&mut w);
+    Layout(LayoutSettings {
+        direction: Some(D2Direction::Right),
+        ..default()
+    })
+    .apply(&mut w);
     assert!(w.resource::<History>().redo.is_empty());
 }
 
@@ -238,7 +242,11 @@ fn add_connect_edit_delete_arrow() {
 fn document_round_trip_preserves_layout_styles_loops_and_raw_source() {
     let mut w = setup();
     Import(import::parse("a -> b -> a").unwrap()).apply(&mut w);
-    Direction(D2Direction::Left).apply(&mut w);
+    Layout(LayoutSettings {
+        direction: Some(D2Direction::Left),
+        ..default()
+    })
+    .apply(&mut w);
     Theme(3).apply(&mut w);
     let (old_a, _) = shape(&mut w, "a");
     w.get_mut::<Transform>(old_a).unwrap().translation = Vec3::new(15., -30., 70.);
@@ -591,4 +599,35 @@ fn block_languages_round_trip_without_parsing_their_contents_as_d2() {
         assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
         assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
     }
+}
+
+#[test]
+fn scoped_layout_import_history_and_defaults() {
+    let mut w = setup();
+    Import(
+        import::parse("layout: auto; direction: right; box: {layout: grid; direction: left; a; b}")
+            .unwrap(),
+    )
+    .apply(&mut w);
+    let code = w.resource::<D2SourceState>().code.clone();
+    assert!(code.starts_with("layout: auto\ndirection: right"));
+    assert!(code.contains("  layout: grid\n  direction: left"));
+    Import(import::parse(&code).unwrap()).apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Layout(LayoutSettings {
+        layout: Some(D2Layout::Sequence),
+        direction: Some(D2Direction::Right),
+    })
+    .apply(&mut w);
+    let sequence = &w.resource::<D2SourceState>().code;
+    assert!(sequence.starts_with("layout: sequence"));
+    assert!(!sequence.contains("direction:") && !sequence.contains("layout: grid"));
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Import(import::parse("x -> y").unwrap()).apply(&mut w);
+    assert!(w.query::<&LayoutSettings>().single(&w).is_err());
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Redo.apply(&mut w);
+    assert!(!w.resource::<D2SourceState>().code.contains("direction:"));
 }

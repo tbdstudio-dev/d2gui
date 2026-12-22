@@ -32,7 +32,7 @@ pub enum CanvasAction {
     Cancel,
     DeleteShape(Entity),
     DeleteArrow(Entity),
-    Direction(D2Direction),
+    Layout(LayoutSettings),
     Theme(u32),
     Engine(D2LayoutEngine),
     ToggleSketch,
@@ -275,7 +275,7 @@ impl CanvasAction {
                 }
                 world.despawn(e);
             }
-            Direction(direction) => set_component(world, Some(CanvasDirection { direction })),
+            Layout(settings) => set_component(world, settings.explicit()),
             Theme(_) | Engine(_) | ToggleSketch => {
                 let mut vars = world
                     .query::<&CanvasVars>()
@@ -297,6 +297,7 @@ impl CanvasAction {
                 set_component(world, (!empty).then_some(vars));
             }
             Import(graph) => {
+                set_component::<LayoutSettings>(world, None);
                 clear_graph(world);
                 world.resource_scope(|world, assets: Mut<ArrowHeadAssets>| {
                     import::spawn_import(&mut world.commands(), &assets, graph);
@@ -337,7 +338,7 @@ fn set_component<T: Component>(world: &mut World, value: Option<T>) {
     }
 }
 fn sync_source(world: &mut World) {
-    let mut dirs = world.query::<&CanvasDirection>();
+    let mut dirs = world.query::<&LayoutSettings>();
     let mut vars = world.query::<&CanvasVars>();
     let mut shapes = world.query::<&CanvasShape>();
     let mut arrows = world.query::<&CanvasArrow>();

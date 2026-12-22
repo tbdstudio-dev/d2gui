@@ -39,6 +39,7 @@ pub(super) fn spawn(
     label: &str,
     shape: &BasicShape,
     container: bool,
+    entity: Entity,
 ) {
     let initial_label = label.to_owned();
     let initial_icon = shape.icon.clone().unwrap_or_default();
@@ -71,6 +72,20 @@ pub(super) fn spawn(
             let lbl = spawn_ime_input(body, initial_label);
             body.commands().entity(lbl).insert(EditorField::Label);
 
+            if container || shape.layout.explicit().is_some() {
+                body.spawn(Node {
+                    column_gap: Val::Px(6.),
+                    ..default()
+                })
+                .with_children(|row| {
+                    crate::windows::toolbar::layout::spawn_controls(
+                        row,
+                        env,
+                        Some(entity),
+                        shape.layout,
+                    );
+                });
+            }
             BodyText::muted("Shape Type").spawn(body, env);
             spawn_dropdown(
                 body,
