@@ -1,9 +1,9 @@
 pub mod dropdown;
 
 use crate::app::{MainCamera, setup_core};
-use crate::windows::d2_source_code::ToggleD2SourceWindow;
-use crate::windows::d2_svg::ToggleD2SvgWindow;
-use crate::windows::toolbar::ToggleToolbarWindow;
+use crate::windows::d2_source_code::{D2SourceWindow, ToggleD2SourceWindow};
+use crate::windows::d2_svg::{D2SvgWindow, ToggleD2SvgWindow};
+use crate::windows::toolbar::{ToggleToolbarWindow, ToolbarWindow};
 use crate::windows::{
     AddShapeModalPlugin, ArrowEditorPlugin, D2SourceCodePlugin, ImportD2ModalPlugin,
     ShapeEditorPlugin, SvgImgPlugin, ToolbarPlugin,
@@ -30,6 +30,10 @@ impl Plugin for WorkspaceUiPlugin {
             AddShapeModalPlugin,
             ImportD2ModalPlugin,
         ))
+        .add_systems(
+            PostUpdate,
+            (close_workspace_windows, sync_window_toggles).chain(),
+        )
         .add_systems(PreStartup, spawn_workspace_ui.after(setup_core))
         .add_systems(Update, crate::windows::d2_svg::sync_d2_svg_on_window_resize);
     }
@@ -99,18 +103,62 @@ fn spawn_top_bar(root: &mut ChildSpawnerCommands) {
                 ThemedStyle::text(TextRole::Caption, vut::InkRole::OnSurfaceMuted),
             ));
 
-            spawn_toggle_btn(right, "Toolbar", || ToggleToolbarWindow);
-            spawn_toggle_btn(right, "2D SVG", || ToggleD2SvgWindow);
-            spawn_toggle_btn(right, "D2 Code", || ToggleD2SourceWindow);
+            spawn_toggle_btn(right, "Toolbar", WindowToggle::Toolbar);
+            spawn_toggle_btn(right, "2D SVG", WindowToggle::D2Svg);
+            spawn_toggle_btn(right, "D2 Code", WindowToggle::D2Source);
         });
     });
 }
 
-fn spawn_toggle_btn<E: Event + for<'a> Event<Trigger<'a>: Default>>(
-    parent: &mut ChildSpawnerCommands,
-    label: &str,
-    make_event: impl Fn() -> E + Send + Sync + 'static,
+#[derive(Component, Clone, Copy)]
+enum WindowToggle {
+    Toolbar,
+    D2Svg,
+    D2Source,
+}
+
+// Vut hides the window on ×. Match the top-bar toggle's despawn behavior
+// so the next click opens a fresh window instead of removing a hidden one.
+fn close_workspace_windows(
+    mut closed: MessageReader<vut::SubWindowClosed>,
+    windows: Query<(), Or<(With<ToolbarWindow>, With<D2SvgWindow>, With<D2SourceWindow>)>>,
+    mut commands: Commands,
 ) {
+    for event in closed.read() {
+        if windows.contains(event.window) {
+            commands.entity(event.window).try_despawn();
+        }
+    }
+}
+
+fn toggle_colors(open: bool) -> (BackgroundColor, BorderColor) {
+    let (fill, edge) = if open {
+        (Color::srgb(0.14, 0.32, 0.55), Color::srgb(0.38, 0.65, 0.96))
+    } else {
+        (Color::srgb(0.10, 0.12, 0.15), Color::srgba(1., 1., 1., 0.2))
+    };
+    (BackgroundColor(fill), BorderColor::all(edge))
+}
+
+fn sync_window_toggles(
+    toolbar: Query<(), With<ToolbarWindow>>,
+    svg: Query<(), With<D2SvgWindow>>,
+    source: Query<(), With<D2SourceWindow>>,
+    mut buttons: Query<(&WindowToggle, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    for (toggle, mut bg, mut border) in &mut buttons {
+        let open = match toggle {
+            WindowToggle::Toolbar => !toolbar.is_empty(),
+            WindowToggle::D2Svg => !svg.is_empty(),
+            WindowToggle::D2Source => !source.is_empty(),
+        };
+        let (fill, edge) = toggle_colors(open);
+        bg.set_if_neq(fill);
+        border.set_if_neq(edge);
+    }
+}
+
+fn spawn_toggle_btn(parent: &mut ChildSpawnerCommands, label: &str, toggle: WindowToggle) {
     parent
         .spawn((
             Node {
@@ -119,8 +167,8 @@ fn spawn_toggle_btn<E: Event + for<'a> Event<Trigger<'a>: Default>>(
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
-            ThemedStyle::glass(2),
-            GlassSurface::frosted(2),
+            toggle,
+            toggle_colors(false),
         ))
         .with_children(|btn| {
             btn.spawn((
@@ -132,7 +180,47 @@ fn spawn_toggle_btn<E: Event + for<'a> Event<Trigger<'a>: Default>>(
                 ThemedStyle::text(TextRole::Body, vut::InkRole::OnSurface),
             ));
         })
-        .observe(move |_click: On<PointerClick>, mut commands: Commands| {
-            commands.trigger(make_event());
-        });
+        .observe(
+            move |_click: On<PointerClick>, mut commands: Commands| match toggle {
+                WindowToggle::Toolbar => commands.trigger(ToggleToolbarWindow),
+                WindowToggle::D2Svg => commands.trigger(ToggleD2SvgWindow),
+                WindowToggle::D2Source => commands.trigger(ToggleD2SourceWindow),
+            },
+        );
+}
+
+#[test]
+fn window_buttons_track_independent_close_and_reopen() {
+    let mut app = App::new();
+    app.add_message::<vut::SubWindowClosed>().add_systems(
+        PostUpdate,
+        (close_workspace_windows, sync_window_toggles).chain(),
+    );
+    let world = app.world_mut();
+    let buttons = [
+        WindowToggle::Toolbar,
+        WindowToggle::D2Svg,
+        WindowToggle::D2Source,
+    ]
+    .map(|toggle| world.spawn((toggle, toggle_colors(false))).id());
+    let toolbar = world.spawn(ToolbarWindow).id();
+    let svg = world.spawn(D2SvgWindow).id();
+    world.spawn(D2SourceWindow);
+    let check = |app: &App, expected: [bool; 3]| {
+        for (button, open) in buttons.into_iter().zip(expected) {
+            let (bg, border) = toggle_colors(open);
+            assert_eq!(app.world().get::<BackgroundColor>(button), Some(&bg));
+            assert_eq!(app.world().get::<BorderColor>(button), Some(&border));
+        }
+    };
+    app.update();
+    check(&app, [true, true, true]);
+    app.world_mut()
+        .write_message(vut::SubWindowClosed { window: toolbar });
+    app.world_mut().despawn(svg);
+    app.update();
+    check(&app, [false, false, true]);
+    app.world_mut().spawn(ToolbarWindow);
+    app.update();
+    check(&app, [true, false, true]);
 }

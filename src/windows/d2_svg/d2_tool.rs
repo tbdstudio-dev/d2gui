@@ -52,7 +52,11 @@ fn poll_d2_svg_result(
     #[cfg(target_arch = "wasm32")]
     {
         let current_ver = d2_bridge::get_d2_render_version();
-        if current_ver == 0 || current_ver == *last_version {
+        let Ok((stage_entity, mut slot, slot_node)) = slot_q.single_mut() else {
+            return;
+        };
+        // A reopened preview needs the current SVG even if the source has not changed.
+        if current_ver == 0 || (current_ver == *last_version && !slot.is_added()) {
             return;
         }
         *last_version = current_ver;
@@ -62,17 +66,15 @@ fn poll_d2_svg_result(
             return;
         }
 
-        if let Ok((stage_entity, mut slot, slot_node)) = slot_q.single_mut() {
-            rebuild_d2_svg_stage(
-                &mut commands,
-                stage_entity,
-                &mut slot,
-                slot_node,
-                &children_q,
-                &icon_channel, // <-- 2. 傳入第 6 個參數
-                &new_svg,
-            );
-        }
+        rebuild_d2_svg_stage(
+            &mut commands,
+            stage_entity,
+            &mut slot,
+            slot_node,
+            &children_q,
+            &icon_channel, // <-- 2. 傳入第 6 個參數
+            &new_svg,
+        );
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
