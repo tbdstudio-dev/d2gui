@@ -1,3 +1,4 @@
+pub mod about;
 pub mod add_shape_modal;
 pub mod arrow_editor_modal;
 pub mod d2_source_code;

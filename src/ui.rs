@@ -1,6 +1,7 @@
 pub mod dropdown;
 
 use crate::app::{MainCamera, setup_core};
+use crate::windows::about::{AboutPlugin, AboutWindow, ToggleAboutWindow};
 use crate::windows::d2_source_code::{D2SourceWindow, ToggleD2SourceWindow};
 use crate::windows::d2_svg::{D2SvgWindow, ToggleD2SvgWindow};
 use crate::windows::toolbar::{ToggleToolbarWindow, ToolbarWindow};
@@ -22,6 +23,7 @@ impl Plugin for WorkspaceUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             dropdown::DropdownPlugin,
+            AboutPlugin,
             ToolbarPlugin,
             D2SourceCodePlugin,
             SvgImgPlugin,
@@ -106,6 +108,7 @@ fn spawn_top_bar(root: &mut ChildSpawnerCommands) {
             spawn_toggle_btn(right, "Toolbar", WindowToggle::Toolbar);
             spawn_toggle_btn(right, "2D SVG", WindowToggle::D2Svg);
             spawn_toggle_btn(right, "D2 Code", WindowToggle::D2Source);
+            spawn_toggle_btn(right, "About", WindowToggle::About);
         });
     });
 }
@@ -115,13 +118,22 @@ enum WindowToggle {
     Toolbar,
     D2Svg,
     D2Source,
+    About,
 }
 
 // Vut hides the window on ×. Match the top-bar toggle's despawn behavior
 // so the next click opens a fresh window instead of removing a hidden one.
 fn close_workspace_windows(
     mut closed: MessageReader<vut::SubWindowClosed>,
-    windows: Query<(), Or<(With<ToolbarWindow>, With<D2SvgWindow>, With<D2SourceWindow>)>>,
+    windows: Query<
+        (),
+        Or<(
+            With<ToolbarWindow>,
+            With<D2SvgWindow>,
+            With<D2SourceWindow>,
+            With<AboutWindow>,
+        )>,
+    >,
     mut commands: Commands,
 ) {
     for event in closed.read() {
@@ -144,6 +156,7 @@ fn sync_window_toggles(
     toolbar: Query<(), With<ToolbarWindow>>,
     svg: Query<(), With<D2SvgWindow>>,
     source: Query<(), With<D2SourceWindow>>,
+    about: Query<(), With<AboutWindow>>,
     mut buttons: Query<(&WindowToggle, &mut BackgroundColor, &mut BorderColor)>,
 ) {
     for (toggle, mut bg, mut border) in &mut buttons {
@@ -151,6 +164,7 @@ fn sync_window_toggles(
             WindowToggle::Toolbar => !toolbar.is_empty(),
             WindowToggle::D2Svg => !svg.is_empty(),
             WindowToggle::D2Source => !source.is_empty(),
+            WindowToggle::About => !about.is_empty(),
         };
         let (fill, edge) = toggle_colors(open);
         bg.set_if_neq(fill);
@@ -185,6 +199,7 @@ fn spawn_toggle_btn(parent: &mut ChildSpawnerCommands, label: &str, toggle: Wind
                 WindowToggle::Toolbar => commands.trigger(ToggleToolbarWindow),
                 WindowToggle::D2Svg => commands.trigger(ToggleD2SvgWindow),
                 WindowToggle::D2Source => commands.trigger(ToggleD2SourceWindow),
+                WindowToggle::About => commands.trigger(ToggleAboutWindow),
             },
         );
 }
@@ -201,12 +216,13 @@ fn window_buttons_track_independent_close_and_reopen() {
         WindowToggle::Toolbar,
         WindowToggle::D2Svg,
         WindowToggle::D2Source,
+        WindowToggle::About,
     ]
     .map(|toggle| world.spawn((toggle, toggle_colors(false))).id());
     let toolbar = world.spawn(ToolbarWindow).id();
     let svg = world.spawn(D2SvgWindow).id();
     world.spawn(D2SourceWindow);
-    let check = |app: &App, expected: [bool; 3]| {
+    let check = |app: &App, expected: [bool; 4]| {
         for (button, open) in buttons.into_iter().zip(expected) {
             let (bg, border) = toggle_colors(open);
             assert_eq!(app.world().get::<BackgroundColor>(button), Some(&bg));
@@ -214,13 +230,16 @@ fn window_buttons_track_independent_close_and_reopen() {
         }
     };
     app.update();
-    check(&app, [true, true, true]);
+    check(&app, [true, true, true, false]);
+    let about = app.world_mut().spawn(AboutWindow).id();
     app.world_mut()
         .write_message(vut::SubWindowClosed { window: toolbar });
     app.world_mut().despawn(svg);
     app.update();
-    check(&app, [false, false, true]);
+    check(&app, [false, false, true, true]);
+    app.world_mut()
+        .write_message(vut::SubWindowClosed { window: about });
     app.world_mut().spawn(ToolbarWindow);
     app.update();
-    check(&app, [true, false, true]);
+    check(&app, [true, false, true, false]);
 }
