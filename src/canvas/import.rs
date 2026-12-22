@@ -1,7 +1,7 @@
 use super::{
     ArrowNode, CanvasShape,
     arrow::{ArrowHeadAssets, spawn_canvas_arrow},
-    shape::{Member, structured_kind},
+    shape::{ClassMember, ShapeKind, SqlColumn},
     spawn_draggable_shape,
 };
 use bevy::prelude::*;
@@ -88,14 +88,11 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
         .filter_map(|line| line.split_once(':'))
         .map(|(k, v)| (k.trim(), v.trim()))
         .collect();
-    let mut kind = entries
+    let kind = entries
         .iter()
         .find(|(k, _)| *k == "shape")
         .map(|(_, v)| value(v))
         .unwrap_or_else(|| "rectangle".into());
-    if kind == "sql_table" {
-        kind = "sql-table".into();
-    }
     let mut shape = CanvasShape::new(
         id.into(),
         if label.is_empty() {
@@ -103,26 +100,32 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
         } else {
             value(label)
         },
-        kind,
+        ShapeKind::from_d2(&kind),
     );
-    if structured_kind(&shape.kind).is_some() {
+    if !matches!(shape.kind, ShapeKind::Basic(_)) {
         for (key, rhs) in entries {
             if key == "shape" || key.starts_with("style.") || key == "icon" {
                 continue;
             }
             let (ty, attrs) = block(rhs);
-            let constraint = statements(attrs)
-                .iter()
-                .find_map(|line| {
-                    let (key, val) = line.split_once(':')?;
-                    (key.trim() == "constraint").then(|| value(val))
-                })
-                .unwrap_or_default();
-            shape.members.push(Member {
-                name: value(key),
-                ty: value(ty),
-                constraint,
-            });
+            match &mut shape.kind {
+                ShapeKind::Class(c) => c.members.push(ClassMember::from_d2(value(key), value(ty))),
+                ShapeKind::SqlTable(t) => {
+                    let constraint = statements(attrs)
+                        .iter()
+                        .find_map(|line| {
+                            let (key, val) = line.split_once(':')?;
+                            (key.trim() == "constraint").then(|| value(val))
+                        })
+                        .filter(|s| !s.is_empty());
+                    t.columns.push(SqlColumn {
+                        name: value(key),
+                        ty: value(ty),
+                        constraint,
+                    });
+                }
+                ShapeKind::Basic(_) => {}
+            }
         }
     }
     shape
@@ -146,9 +149,11 @@ pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
             }
             for id in &ids {
                 if !graph.shapes.iter().any(|s| s.id == *id) {
-                    graph
-                        .shapes
-                        .push(CanvasShape::new(id.clone(), id.clone(), "rectangle".into()));
+                    graph.shapes.push(CanvasShape::new(
+                        id.clone(),
+                        id.clone(),
+                        ShapeKind::default(),
+                    ));
                 }
             }
             let label = value(block(label).0);
@@ -236,5 +241,31 @@ pub fn spawn_initial_canvas(mut commands: Commands, arrow_assets: Res<ArrowHeadA
     let loaded_code = get_saved_d2_code();
     if let Some(graph) = parse(&loaded_code) {
         spawn_import(&mut commands, &arrow_assets, graph);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_class_members_keep_order_and_basic_shapes_keep_kind() {
+    use crate::canvas::shape::{BasicShapeKind, ClassMember, ShapeKind};
+    let graph =
+        parse("a: {shape: class; f(): int; x: string; g(): bool}\nb: {shape: circle}").unwrap();
+    let ShapeKind::Class(c) = &graph.shapes[0].kind else {
+        panic!()
+    };
+    assert!(matches!(
+        c.members.as_slice(),
+        [
+            ClassMember::Method(_),
+            ClassMember::Field(_),
+            ClassMember::Method(_)
+        ]
+    ));
+    let ShapeKind::Basic(b) = &graph.shapes[1].kind else {
+        panic!()
+    };
+    assert_eq!(b.kind, BasicShapeKind::Circle);
+    for shape in graph.shapes {
+        assert_eq!(parse(&shape.to_string()).unwrap().shapes, vec![shape]);
     }
 }

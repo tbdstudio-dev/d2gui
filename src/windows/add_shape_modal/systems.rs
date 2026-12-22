@@ -68,7 +68,8 @@ pub(super) fn on_create_shape(
     }
 
     let current_idx = draft.shape_kind_index.min(SHAPE_KINDS.len() - 1);
-    let shape_kind = SHAPE_KINDS[current_idx].to_string();
+    use crate::canvas::shape::{BasicShapeKind, ShapeKind};
+    let mut shape_kind = ShapeKind::from_d2(SHAPE_KINDS[current_idx]);
 
     let raw_icon = modal_icon_input_q
         .iter()
@@ -76,7 +77,10 @@ pub(super) fn on_create_shape(
         .map(|b| b.value.replace(['\n', '\r'], "").trim().to_string())
         .unwrap_or_default();
 
-    if shape_kind == "image" && raw_icon.is_empty() {
+    if let ShapeKind::Basic(b) = &mut shape_kind
+        && b.kind == BasicShapeKind::Image
+        && raw_icon.is_empty()
+    {
         if let Ok((mut t, mut n)) = node_queries.p0().single_mut() {
             t.0 = "Icon URL is required for image shape.".into();
             n.display = Display::Flex;
@@ -101,8 +105,10 @@ pub(super) fn on_create_shape(
 
     let offset = (idx % 6) as f32 * 28.0 - 60.0;
     let mut shape = CanvasShape::new(clean_id, display_label, shape_kind);
-    if shape.kind == "image" {
-        shape.icon = Some(raw_icon);
+    if let ShapeKind::Basic(b) = &mut shape.kind
+        && b.kind == BasicShapeKind::Image
+    {
+        b.icon = Some(raw_icon);
     }
     commands.queue(CanvasAction::AddShape {
         shape,

@@ -102,10 +102,10 @@ pub(super) fn sync_editor_to_canvas_shape(
     let Ok(before) = shapes.get(ed.shape_entity) else {
         return;
     };
-    if crate::canvas::shape::structured_kind(&before.kind).is_some() {
+    let mut draft = before.clone();
+    let super::ShapeKind::Basic(shape) = &mut draft.kind else {
         return;
-    }
-    let mut shape = before.clone();
+    };
     let mut fill_on = false;
     let mut fill_hex = None;
     let mut stroke_on = false;
@@ -117,7 +117,7 @@ pub(super) fn sync_editor_to_canvas_shape(
                 if let Some(b) = input {
                     let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
                     if !trimmed.is_empty() {
-                        shape.label = trimmed;
+                        draft.label = trimmed;
                     }
                 }
             }
@@ -164,15 +164,8 @@ pub(super) fn sync_editor_to_canvas_shape(
 
     shape.style.fill = if fill_on { fill_hex } else { None };
     shape.style.stroke = if stroke_on { stroke_hex } else { None };
-    let kind_copy = shape.kind.clone();
-    shape.style.sanitize_for_kind(&kind_copy);
-
-    let changed = shape.label != before.label
-        || shape.kind != before.kind
-        || shape.icon != before.icon
-        || shape.style != before.style;
-
-    if changed {
+    shape.style.sanitize_for_kind(&shape.kind);
+    if draft != *before {
         commands.queue(|world: &mut World| {
             let mut q = world.query_filtered::<&mut Node, With<super::ShapeEditorErrorText>>();
             for mut node in q.iter_mut(world) {
@@ -181,7 +174,7 @@ pub(super) fn sync_editor_to_canvas_shape(
         });
         commands.queue(crate::canvas::action::CanvasAction::PreviewShape(
             ed.shape_entity,
-            shape,
+            draft,
         ));
     }
 }

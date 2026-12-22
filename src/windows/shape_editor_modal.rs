@@ -1,4 +1,8 @@
+use crate::canvas::shape::{BasicShapeKind, ShapeKind};
+mod basic;
+mod class;
 mod members;
+mod sql_table;
 mod systems;
 mod ui;
 
@@ -88,13 +92,10 @@ fn on_delete_shape_editor(
 }
 
 pub(super) fn validate_shape_for_save(shape: &CanvasShape) -> Result<(), &'static str> {
-    if shape.kind == "image" {
-        let Some(url) = shape
-            .icon
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
+    if let ShapeKind::Basic(b) = &shape.kind
+        && b.kind == BasicShapeKind::Image
+    {
+        let Some(url) = b.icon.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
             return Err("Shape type 'image' requires an SVG URL in Icon URL.");
         };
         let path_part = url.split(['?', '#']).next().unwrap_or(url);

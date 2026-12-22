@@ -193,7 +193,7 @@ fn add_connect_edit_delete_arrow() {
     let mut w = setup();
     for id in ["a", "b"] {
         AddShape {
-            shape: CanvasShape::new(id.into(), id.into(), "rectangle".into()),
+            shape: CanvasShape::new(id.into(), id.into(), Default::default()),
             position: Vec2::ZERO,
         }
         .apply(&mut w);
@@ -241,7 +241,12 @@ fn document_round_trip_preserves_layout_styles_loops_and_raw_source() {
     Theme(3).apply(&mut w);
     let (old_a, _) = shape(&mut w, "a");
     w.get_mut::<Transform>(old_a).unwrap().translation = Vec3::new(15., -30., 70.);
-    w.get_mut::<CanvasShape>(old_a).unwrap().style.fill = Some("#336699".into());
+    let crate::canvas::shape::ShapeKind::Basic(b) =
+        &mut w.get_mut::<CanvasShape>(old_a).unwrap().into_inner().kind
+    else {
+        panic!()
+    };
+    b.style.fill = Some("#336699".into());
     {
         let mut arrow = w.query::<&mut CanvasArrow>().single_mut(&mut w).unwrap();
         arrow.direction = arrow::ArrowDirection::Bidirectional;
@@ -275,19 +280,28 @@ my_table: {
     Import(import::parse(input).unwrap()).apply(&mut w);
     let (e, _) = shape(&mut w, "MyClass");
     let class = w.get::<CanvasShape>(e).unwrap().clone();
-    assert_eq!(class.members.len(), 2);
-    assert_eq!(class.members[0].ty, "[]string");
-    assert_eq!(class.members[1].name, "method(a uint64)");
-    assert_eq!(class.members[1].ty, "(x, y int)");
+    use crate::canvas::shape::{ClassMember, ShapeKind};
+    let ShapeKind::Class(c) = &class.kind else {
+        panic!()
+    };
+    let [ClassMember::Field(field), ClassMember::Method(method)] = c.members.as_slice() else {
+        panic!()
+    };
+    assert_eq!(field.ty, "[]string");
+    assert_eq!(method.signature, "method(a uint64)");
+    assert_eq!(method.return_type, "(x, y int)");
     let (t, _) = shape(&mut w, "my_table");
     let mut table = w.get::<CanvasShape>(t).unwrap().clone();
-    assert_eq!(table.members.len(), 2);
-    assert_eq!(table.members[0].constraint, "primary-key");
-    assert_eq!(table.members[1].ty, "timestamp with time zone");
+    let ShapeKind::SqlTable(t_data) = &mut table.kind else {
+        panic!()
+    };
+    assert_eq!(t_data.columns.len(), 2);
+    assert_eq!(t_data.columns[0].constraint.as_deref(), Some("primary-key"));
+    assert_eq!(t_data.columns[1].ty, "timestamp with time zone");
     let source = w.resource::<D2SourceState>().code.clone();
     assert!(source.contains("field: \"[]string\""));
     assert!(source.contains("id: int {constraint: primary-key}"));
-    table.members[1].name = "modified".into();
+    t_data.columns[1].name = "modified".into();
     PreviewShape(t, table.clone()).apply(&mut w);
     Save.apply(&mut w);
     Undo.apply(&mut w);

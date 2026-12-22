@@ -4,40 +4,69 @@ use bevy::sprite::Anchor;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
 use std::fmt;
-mod member;
+mod basic;
+mod class;
+mod sql_table;
 mod style;
 use super::CanvasToolMode;
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
-pub use member::{Member, structured_kind};
+pub use basic::{BasicShape, BasicShapeKind, SHAPE_KINDS};
+pub use class::{ClassField, ClassMember, ClassMethod, UmlClass};
+pub use sql_table::{SqlColumn, SqlTable};
 use std::sync::atomic::{AtomicU32, Ordering};
 use style::ShapeStyle;
 
 pub const DEFAULT_SHAPE_SIZE: Vec2 = Vec2::new(130.0, 90.0);
 
-pub const SHAPE_KINDS: &[&str] = &[
-    "rectangle",
-    "sql-table",
-    "class",
-    "square",
-    "circle",
-    "oval",
-    "diamond",
-    "hexagon",
-    "cylinder",
-    "queue",
-    "package",
-    "step",
-    "callout",
-    "stored_data",
-    "person",
-    "cloud",
-    "page",
-    "document",
-    "image",
-];
+// Keep simple D2 identifiers and signatures readable. Quote array types,
+// qualified names and punctuation that D2 would interpret as syntax.
+fn scalar(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_ (),+".contains(c))
+    {
+        value.to_owned()
+    } else {
+        serde_json::to_string(value).expect("string serialization")
+    }
+}
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeKind {
+    Basic(BasicShape),
+    Class(UmlClass),
+    SqlTable(SqlTable),
+}
+impl Default for ShapeKind {
+    fn default() -> Self {
+        Self::Basic(default())
+    }
+}
+impl ShapeKind {
+    pub fn from_d2(key: &str) -> Self {
+        match key {
+            "class" => Self::Class(default()),
+            "sql-table" | "sql_table" => Self::SqlTable(default()),
+            _ => Self::Basic(BasicShape {
+                kind: BasicShapeKind::from_d2(key),
+                ..default()
+            }),
+        }
+    }
+    pub fn title(&self) -> Option<&'static str> {
+        match self {
+            Self::Basic(_) => None,
+            Self::Class(_) => Some("UML Class"),
+            Self::SqlTable(_) => Some("SQL Table"),
+        }
+    }
+}
+pub fn kind_label(key: &str) -> &str {
+    ShapeKind::from_d2(key).title().unwrap_or(key)
+}
 static SPAWN_Z_STEP: AtomicU32 = AtomicU32::new(10);
 
 fn next_spawn_z() -> f32 {
@@ -51,11 +80,8 @@ pub struct OpenShapeEditorEvent(pub Entity);
 pub struct CanvasShape {
     pub id: String,
     pub label: String,
-    pub kind: String,
+    pub kind: ShapeKind,
     pub size: Vec2,
-    pub icon: Option<String>,
-    pub style: ShapeStyle,
-    pub members: Vec<Member>,
 }
 
 #[derive(Component)]
@@ -83,8 +109,8 @@ pub fn setup_shape_assets(
 }
 
 impl CanvasShape {
-    pub fn new(id: String, label: String, kind: String) -> Self {
-        let size = if structured_kind(&kind).is_some() {
+    pub fn new(id: String, label: String, kind: ShapeKind) -> Self {
+        let size = if kind.title().is_some() {
             STRUCTURED_SIZE
         } else {
             DEFAULT_SHAPE_SIZE
@@ -94,23 +120,33 @@ impl CanvasShape {
             label,
             kind,
             size,
-            icon: None,
-            style: default(),
-            members: vec![],
         }
     }
 
     fn body_text(&self) -> String {
-        let Some(title) = structured_kind(&self.kind) else {
-            return format!("+ id: {}", self.id);
+        fn summarize(
+            title: &str,
+            id: &str,
+            items: impl ExactSizeIterator<Item = String>,
+        ) -> Vec<String> {
+            let count = items.len();
+            let mut lines = vec![format!("{title}  /  {id}")];
+            lines.extend(items.take(4));
+            if count > 4 {
+                lines.push(format!("+ {} more", count - 4));
+            }
+            lines
+        }
+        let title = self.kind.title().unwrap_or("Shape");
+        let lines = match &self.kind {
+            ShapeKind::Basic(_) => return format!("+ id: {}", self.id),
+            ShapeKind::Class(c) => {
+                summarize(title, &self.id, c.members.iter().map(ClassMember::summary))
+            }
+            ShapeKind::SqlTable(t) => {
+                summarize(title, &self.id, t.columns.iter().map(SqlColumn::summary))
+            }
         };
-        let mut lines = vec![format!("{title}  /  {}", self.id)];
-        for m in self.members.iter().take(4) {
-            lines.push(m.summary());
-        }
-        if self.members.len() > 4 {
-            lines.push(format!("+ {} more", self.members.len() - 4));
-        }
         lines
             .into_iter()
             .map(|l| {
@@ -134,47 +170,27 @@ struct ShapeBodyText;
 impl fmt::Display for CanvasShape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let escaped = self.label.replace('"', "\\\"");
-        if structured_kind(&self.kind).is_some() {
-            let kind = if self.kind == "class" {
-                "class"
-            } else {
-                "sql-table"
-            };
-            writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
-            writeln!(f, "  shape: {kind}")?;
-            for member in &self.members {
-                writeln!(f, "  {member}")?;
+
+        match &self.kind {
+            ShapeKind::Basic(b) => return b.write_d2(f, &self.id, &escaped),
+            ShapeKind::Class(c) => {
+                writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
+                writeln!(f, "  shape: class")?;
+                for member in &c.members {
+                    writeln!(f, "  {member}")?;
+                }
             }
-            self.style.write_d2_fields(f, "  ")?;
-            return write!(f, "}}");
-        }
-        let has_custom_kind = !self.kind.is_empty() && self.kind != "rectangle";
-        let has_icon = self.icon.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let has_style = !self.style.is_empty();
-
-        if !has_custom_kind && !has_icon && !has_style {
-            return write!(f, "{}: \"{}\"", self.id, escaped);
-        }
-
-        if has_custom_kind && !has_icon && !has_style {
-            return write!(f, "{}: \"{}\" {{ shape: {} }}", self.id, escaped, self.kind);
-        }
-
-        writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
-        if has_custom_kind {
-            writeln!(f, "  shape: {}", self.kind)?;
-        }
-        if let Some(ref icon_url) = self.icon {
-            let trimmed = icon_url.trim();
-            if !trimmed.is_empty() {
-                writeln!(f, "  icon: {:?}", trimmed)?;
+            ShapeKind::SqlTable(t) => {
+                writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
+                writeln!(f, "  shape: sql-table")?;
+                for column in &t.columns {
+                    writeln!(f, "  {column}")?;
+                }
             }
         }
-        self.style.write_d2_fields(f, "  ")?;
         write!(f, "}}")
     }
 }
-
 #[derive(Resource, Default)]
 pub struct ShapeSpawnCounter(pub usize);
 

@@ -1,6 +1,6 @@
 use super::ShapeEditorScrollBody;
 use crate::{
-    canvas::{CanvasShape, shape::Member},
+    canvas::{CanvasShape, shape::ShapeKind},
     ime_input::{ImeInputBox, spawn_ime_input},
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -12,14 +12,12 @@ struct MemberList {
 }
 
 #[derive(Component)]
-struct MemberInputs {
-    name: Entity,
-    ty: Entity,
-    constraint: Option<Entity>,
-    method: bool,
+pub(super) enum MemberInputs {
+    Field(Entity, Entity),
+    Method(Entity, Entity),
+    Column(Entity, Entity, Entity),
 }
-
-fn input(row: &mut ChildSpawnerCommands, value: &str, width: f32) -> Entity {
+pub(super) fn input(row: &mut ChildSpawnerCommands, value: &str, width: f32) -> Entity {
     let e = spawn_ime_input(row, value);
     row.commands()
         .entity(e)
@@ -40,7 +38,10 @@ fn input(row: &mut ChildSpawnerCommands, value: &str, width: f32) -> Entity {
     e
 }
 
-fn spawn_row(parent: &mut ChildSpawnerCommands, sql: bool, member: &Member, method: bool) {
+pub(super) fn spawn_row(
+    parent: &mut ChildSpawnerCommands,
+    build: impl FnOnce(&mut ChildSpawnerCommands) -> MemberInputs,
+) {
     let env = VutEnvironment::default();
     let mut row = parent.spawn(Node {
         width: Val::Percent(100.),
@@ -51,48 +52,29 @@ fn spawn_row(parent: &mut ChildSpawnerCommands, sql: bool, member: &Member, meth
     });
     let id = row.id();
     row.with_children(|row| {
-        if !sql {
-            row.spawn(Node {
-                width: Val::Px(68.),
-                flex_shrink: 0.,
-                ..default()
-            })
-            .with_children(|tag| {
-                BodyText::muted(if method { "Method" } else { "Field" }).spawn(tag, &env);
-            });
-        }
-        let name = input(row, &member.name, if sql { 26. } else { 46. });
-        let ty = input(row, &member.ty, if sql { 38. } else { 32. });
-        let constraint = sql.then(|| input(row, &member.constraint, 26.));
+        let inputs = build(row);
         UiButton::ghost("×")
             .on_click(move |cmds| {
                 cmds.entity(id).try_despawn();
             })
             .spawn(row, &env);
-        row.commands().entity(id).insert(MemberInputs {
-            name,
-            ty,
-            constraint,
-            method,
-        });
+        row.commands().entity(id).insert(inputs);
     });
 }
 
 pub(super) fn spawn(
     win: &mut ChildSpawnerCommands,
     env: &VutEnvironment,
-    shape: &CanvasShape,
+    label: &str,
     max_h: f32,
+    heading: &'static str,
+    hint: &'static str,
+    build: impl FnOnce(&mut ChildSpawnerCommands),
+    actions: &[(&'static str, fn(&mut ChildSpawnerCommands))],
 ) {
-    let sql = shape.kind != "class";
-    BodyText::muted(if sql { "Table name" } else { "Class name" }).spawn(win, env);
-    let label = spawn_ime_input(win, &shape.label);
-    BodyText::muted(if sql {
-        "Column name / SQL type / Constraint (primary-key, foreign-key, unique or blank)"
-    } else {
-        "Field name or method signature / Type or return value"
-    })
-    .spawn(win, env);
+    BodyText::muted(heading).spawn(win, env);
+    let label = spawn_ime_input(win, label);
+    BodyText::muted(hint).spawn(win, env);
     let list = win
         .spawn((
             MemberList { label },
@@ -107,11 +89,7 @@ pub(super) fn spawn(
             },
             ScrollPosition::default(),
         ))
-        .with_children(|rows| {
-            for m in &shape.members {
-                spawn_row(rows, sql, m, !sql && m.name.contains('('));
-            }
-        })
+        .with_children(build)
         .id();
     win.spawn(Node {
         column_gap: Val::Px(8.),
@@ -119,27 +97,15 @@ pub(super) fn spawn(
         ..default()
     })
     .with_children(|buttons| {
-        let mut add = |label: &'static str, method: bool| {
+        for &(label, add) in actions {
             UiButton::outline(label)
                 .on_click(move |cmds| {
-                    cmds.entity(list).with_children(|rows| {
-                        let mut m = Member::default();
-                        if method {
-                            m.name = "method()".into();
-                        }
-                        spawn_row(rows, sql, &m, method);
-                    });
+                    cmds.entity(list).with_children(add);
                     cmds.entity(list)
                         .entry::<ScrollPosition>()
                         .and_modify(|mut scroll| scroll.y = 1_000_000.);
                 })
                 .spawn(buttons, env);
-        };
-        if sql {
-            add("+ Column", false);
-        } else {
-            add("+ Field", false);
-            add("+ Method", true);
         }
     });
 }
@@ -167,41 +133,47 @@ impl Draft<'_, '_> {
         if draft.label.is_empty() {
             draft.label = shape.id.clone();
         }
-        draft.members.clear();
-        for e in children.into_iter().flat_map(|c| c.iter()) {
-            let Ok(row) = self.rows.get(e) else {
-                continue;
+        match &mut draft.kind {
+            ShapeKind::Basic(_) => return Ok(None),
+            ShapeKind::Class(c) => c.members.clear(),
+            ShapeKind::SqlTable(t) => t.columns.clear(),
+        }
+        let mut names = std::collections::HashSet::new();
+        for (i, e) in children.into_iter().flat_map(|c| c.iter()).enumerate() {
+            let number = i + 1;
+            let row = self
+                .rows
+                .get(e)
+                .map_err(|_| format!("Row {number}: missing inputs."))?;
+            let (a, b) = match *row {
+                MemberInputs::Field(a, b)
+                | MemberInputs::Method(a, b)
+                | MemberInputs::Column(a, b, _) => (a, b),
             };
-            let member = Member {
-                name: read(row.name)?,
-                ty: read(row.ty)?,
-                constraint: row.constraint.map(read).transpose()?.unwrap_or_default(),
-            };
-            let number = draft.members.len() + 1;
-            if member.name.is_empty()
-                || member.name.contains(['\r', '\n'])
-                || member.ty.contains(['\r', '\n'])
-            {
+            let name = read(a)?;
+            let ty = read(b)?;
+            if name.is_empty() || name.contains(['\r', '\n']) || ty.contains(['\r', '\n']) {
                 return Err(format!(
                     "Row {number}: enter a name and use one line per value."
                 ));
             }
-            if row.method && !(member.name.contains('(') && member.name.ends_with(')')) {
-                return Err(format!(
-                    "Row {number}: include parentheses, e.g. method(a uint64)."
-                ));
-            }
-            if !member
-                .constraint
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_ [],".contains(c))
-            {
-                return Err(format!("Row {number}: invalid constraint."));
-            }
-            if draft.members.iter().any(|m| m.name == member.name) {
+            if !names.insert(name.clone()) {
                 return Err(format!("Row {number}: duplicate name or signature."));
             }
-            draft.members.push(member);
+            match (&mut draft.kind, row) {
+                (ShapeKind::Class(c), MemberInputs::Field(..) | MemberInputs::Method(..)) => {
+                    c.members.push(super::class::read(
+                        name,
+                        ty,
+                        matches!(row, MemberInputs::Method(..)),
+                        number,
+                    )?)
+                }
+                (ShapeKind::SqlTable(t), MemberInputs::Column(_, _, constraint)) => t.columns.push(
+                    super::sql_table::read(name, ty, read(*constraint)?, number)?,
+                ),
+                _ => return Err("Editor does not match shape.".into()),
+            }
         }
         Ok(Some(draft))
     }

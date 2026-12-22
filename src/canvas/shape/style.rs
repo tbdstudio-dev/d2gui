@@ -23,8 +23,11 @@ impl ShapeStyle {
     }
 
     /// 依據形狀類型自動關閉不支援的屬性（例如 `3d` 僅限 rectangle / square）
-    pub fn sanitize_for_kind(&mut self, kind: &str) {
-        let is_rect_or_sq = kind.is_empty() || matches!(kind, "rectangle" | "square");
+    pub fn sanitize_for_kind(&mut self, kind: &super::BasicShapeKind) {
+        let is_rect_or_sq = matches!(
+            kind,
+            super::BasicShapeKind::Rectangle | super::BasicShapeKind::Square
+        );
         if !is_rect_or_sq {
             self.three_d = false;
         }
