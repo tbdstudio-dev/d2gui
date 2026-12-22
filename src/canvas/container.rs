@@ -71,12 +71,61 @@ pub(super) fn move_to(world: &mut World, id: &str, to: Vec2) -> Option<Vec2> {
 // Recompute bottom-up, including on undo and after restoring browser positions.
 // Keep a fixed centre during child drags. Container meshes sit below edges (z=1).
 pub(super) fn fit(world: &mut World) {
-    fit_changed(world, HashSet::new());
+    fit_changed(world, HashSet::new(), &HashSet::new());
+}
+
+// Record automatic rows before removing a member. After removal a gap is
+// indistinguishable from spacing the user deliberately made by dragging.
+fn automatic_rows(world: &mut World, mut parent: Option<String>) -> HashSet<String> {
+    let mut rows = HashSet::new();
+    while let Some(id) = parent {
+        let children = row_items(world, &id);
+        if children.windows(2).all(|pair| {
+            let (_, left, width) = &pair[0];
+            let (_, right, next_width) = &pair[1];
+            (right.y - left.y).abs() < 0.01
+                && (right.x - left.x - (width + next_width) * 0.5 - GAP).abs() < 0.01
+        }) {
+            rows.insert(id.clone());
+        }
+        parent = world
+            .query::<&CanvasShape>()
+            .iter(world)
+            .find(|s| s.id == id)
+            .and_then(|s| s.parent_id.clone());
+    }
+    rows
+}
+
+fn row_items(world: &mut World, parent: &str) -> Vec<(String, Vec2, f32)> {
+    let mut children: Vec<_> = world
+        .query::<(&CanvasShape, &Transform)>()
+        .iter(world)
+        .filter(|(s, _)| s.parent_id.as_deref() == Some(parent))
+        .map(|(s, t)| (s.id.clone(), t.translation.truncate(), s.size.x))
+        .collect();
+    children.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    children
+}
+
+fn close_gaps(world: &mut World, parent: &str) {
+    let mut right_edge: Option<f32> = None;
+    for (id, pos, width) in row_items(world, parent) {
+        let left = pos.x - width * 0.5;
+        let mut shift = 0.;
+        if let Some(edge) = right_edge {
+            shift = (left - edge - GAP).max(0.);
+            if shift > 0.01 {
+                translate(world, &id, Vec2::NEG_X * shift);
+            }
+        }
+        right_edge = Some(left + width - shift);
+    }
 }
 
 // Only membership changes recenter the affected containers. Ordinary drags
 // leave their centres fixed so that reversing a move restores exact bounds.
-fn fit_changed(world: &mut World, mut changed: HashSet<String>) {
+fn fit_changed(world: &mut World, mut changed: HashSet<String>, rows: &HashSet<String>) {
     let mut groups: HashMap<String, Vec<Entity>> = HashMap::new();
     let mut basic = Vec::new();
     for (e, s) in world.query::<(Entity, &CanvasShape)>().iter(world) {
@@ -109,6 +158,9 @@ fn fit_changed(world: &mut World, mut changed: HashSet<String>) {
                 let key = current.id.clone();
                 if let Some(p) = &current.parent_id {
                     changed.insert(p.clone());
+                }
+                if rows.contains(&key) {
+                    close_gaps(world, &key);
                 }
                 center_on_children(world, &key);
             }
@@ -199,9 +251,14 @@ pub(super) fn reparent(world: &mut World, e: Entity, parent: Option<String>) -> 
             }
         }
     }
+    let rows = automatic_rows(world, s.parent_id.clone());
     world.get_mut::<CanvasShape>(e).unwrap().parent_id = parent.clone();
     translate(world, &id, target - old);
-    fit_changed(world, parent.into_iter().chain(s.parent_id).collect());
+    fit_changed(
+        world,
+        parent.into_iter().chain(s.parent_id).collect(),
+        &rows,
+    );
     true
 }
 
@@ -233,13 +290,14 @@ fn center_on_children(world: &mut World, id: &str) {
 pub(super) fn delete_and_promote(world: &mut World, e: Entity) {
     let s = world.get::<CanvasShape>(e).unwrap();
     let (id, parent) = (s.id.clone(), s.parent_id.clone());
+    let rows = automatic_rows(world, parent.clone());
     for mut child in world.query::<&mut CanvasShape>().iter_mut(world) {
         if child.parent_id.as_ref() == Some(&id) {
             child.parent_id = parent.clone();
         }
     }
     world.despawn(e);
-    fit_changed(world, parent.into_iter().collect());
+    fit_changed(world, parent.into_iter().collect(), &rows);
 }
 
 // Lay out each imported subtree as a single block before positioning siblings.

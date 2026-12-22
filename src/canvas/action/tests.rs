@@ -438,3 +438,44 @@ fn detaching_avoids_neighbors_and_keeps_edge_style() {
         "{code}"
     );
 }
+
+#[test]
+fn removing_middle_member_closes_gap_in_nested_rows() {
+    let mut w = setup();
+    Import(import::parse("outer: {row: {a: A; b: B; group: {c: C}}; tail: Tail}\nouter.row.a -> outer.row.group.c").unwrap()).apply(&mut w);
+    let original = bounds(&mut w, "outer");
+    let row = bounds(&mut w, "row");
+    let c = shape(&mut w, "c").1;
+    let group = shape(&mut w, "group").1;
+    let offset = c - group;
+    let removed = shape(&mut w, "b").0;
+    SetParent(removed, None).apply(&mut w);
+    Save.apply(&mut w);
+    let compact = bounds(&mut w, "outer");
+    assert!(bounds(&mut w, "row").1.x < row.1.x);
+    assert!(compact.1.x < original.1.x);
+    assert_eq!(shape(&mut w, "c").1 - shape(&mut w, "group").1, offset);
+    assert!(shape(&mut w, "c").1.x < c.x);
+    check_arrow(&mut w, &["a", "c"]);
+    Undo.apply(&mut w);
+    assert_eq!(bounds(&mut w, "outer"), original);
+    assert_eq!(shape(&mut w, "c").1, c);
+    Redo.apply(&mut w);
+    assert_eq!(bounds(&mut w, "outer"), compact);
+}
+
+#[test]
+fn removing_member_preserves_manual_spacing() {
+    let mut w = setup();
+    Import(import::parse("row: {a: A; b: B; c: C}").unwrap()).apply(&mut w);
+    let from = shape(&mut w, "c").1;
+    let to = from + Vec2::new(60., 12.);
+    Move {
+        id: "c".into(),
+        from,
+        to,
+    }
+    .apply(&mut w);
+    DeleteShape(shape(&mut w, "b").0).apply(&mut w);
+    assert_eq!(shape(&mut w, "c").1, to);
+}
