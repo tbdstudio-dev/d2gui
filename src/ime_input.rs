@@ -78,6 +78,14 @@ pub fn spawn_ime_input(
     parent: &mut ChildSpawnerCommands,
     initial_text: impl Into<String>,
 ) -> Entity {
+    spawn_ime_with_wrap(parent, initial_text, bevy::text::LineBreak::WordBoundary)
+}
+
+pub(crate) fn spawn_ime_with_wrap(
+    parent: &mut ChildSpawnerCommands,
+    initial_text: impl Into<String>,
+    wrap: bevy::text::LineBreak,
+) -> Entity {
     let initial = initial_text.into();
     let mut text_entity = Entity::PLACEHOLDER;
     let mut cursor_entity = Entity::PLACEHOLDER;
@@ -102,6 +110,9 @@ pub fn spawn_ime_input(
             box_node
                 .spawn(Node {
                     width: Val::Percent(100.),
+                    min_width: Val::ZERO,
+                    min_height: Val::Px(18.),
+                    flex_direction: FlexDirection::Column,
                     ..default()
                 })
                 .with_children(|line| {
@@ -109,10 +120,13 @@ pub fn spawn_ime_input(
                         .spawn((
                             ImeInputText,
                             Node {
-                                min_height: Val::Px(18.),
+                                width: Val::Percent(100.),
+                                min_width: Val::ZERO,
+                                flex_shrink: 0.,
                                 ..default()
                             },
                             Text::new(initial.clone()),
+                            TextLayout::linebreak(wrap),
                             TextFont {
                                 font_size: FontSize::Px(16.0),
                                 ..default()

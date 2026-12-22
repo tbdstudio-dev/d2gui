@@ -9,7 +9,7 @@ use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 use {crate::ime_input::ImeInputText, bevy::input::keyboard::Key};
 
 use crate::canvas::{CanvasArrow, CanvasShape, CanvasVars, LayoutSettings, spawn_initial_canvas};
-use crate::ime_input::{ImeInputBox, spawn_ime_input};
+use crate::ime_input::{ImeInputBox, spawn_ime_with_wrap};
 use crate::ui::UiRootEntity;
 #[derive(Component)]
 pub struct D2SourceWindow;
@@ -131,68 +131,69 @@ pub fn spawn_d2_source_window(
         .top(Val::Px(190.0))
         .width(Val::Px(500.0))
         .height(Val::Px(500.0))
-        .min_width(Val::Px(500.0))
-        .min_height(Val::Px(500.0))
+        .min_size(Vec2::new(300., 160.))
         .flex_grow(0.0)
+        .children((SourceEditor(initial_code),))
         .spawn(root, env);
-
     root.commands()
         .entity(entity)
-        .insert((ZIndex(10), D2SourceWindow))
-        .with_children(|win| {
-            win.spawn(Node {
+        .insert((ZIndex(10), D2SourceWindow));
+}
+
+// The SubWindow body owns the area below the title bar, including when minimized.
+struct SourceEditor<'a>(&'a str);
+
+impl Widget for SourceEditor<'_> {
+    fn spawn(self, parent: &mut ChildSpawnerCommands, _env: &VutEnvironment) -> Entity {
+        parent
+            .spawn(Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(10.0),
-                right: Val::Px(10.0),
-                top: Val::Px(42.0),
-                bottom: Val::Px(10.0),
-                flex_direction: FlexDirection::Row,
+                left: Val::Px(10.),
+                right: Val::Px(10.),
+                top: Val::Px(10.),
+                bottom: Val::Px(10.),
+                overflow: Overflow::clip(),
                 ..default()
             })
             .with_children(|body| {
-                // 外層捲動 Viewport（用 PointerOver / PointerOut 追蹤滑鼠懸停）
-                body.spawn((
-                    D2SourceScrollViewport::default(),
-                    ScrollPosition::default(),
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        padding: UiRect::right(Val::Px(16.0)),
-                        flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
-                        ..default()
-                    },
-                    BackgroundColor(Color::NONE),
-                ))
-                .observe(
-                    |_over: On<PointerOver>, mut vp_q: Query<&mut D2SourceScrollViewport>| {
-                        if let Ok(mut vp) = vp_q.single_mut() {
-                            vp.hovered = true;
-                        }
-                    },
-                )
-                .observe(
-                    |_out: On<PointerOut>, mut vp_q: Query<&mut D2SourceScrollViewport>| {
-                        if let Ok(mut vp) = vp_q.single_mut() {
-                            vp.hovered = false;
-                        }
-                    },
-                )
-                .with_children(|viewport| {
-                    let textarea_entity = spawn_ime_input(viewport, initial_code);
-                    viewport
-                        .commands()
-                        .entity(textarea_entity)
-                        .insert(D2SourceCodeTextArea)
-                        .entry::<Node>()
-                        .and_modify(|mut node| {
-                            node.width = Val::Percent(100.0);
-                            node.height = Val::Auto;
-                            node.min_height = Val::Px(440.0);
-                            node.flex_shrink = 0.0; // 關鍵：禁止被父容器壓縮，讓內容真正向下撐開
-                            node.align_items = AlignItems::FlexStart;
-                        });
-                });
+                let textarea =
+                    spawn_ime_with_wrap(body, self.0, bevy::text::LineBreak::WordOrCharacter);
+                // Keep the input border fixed. Only the text and caret scroll.
+                body.commands()
+                    .entity(textarea)
+                    .insert((
+                        D2SourceCodeTextArea,
+                        D2SourceScrollViewport::default(),
+                        ScrollPosition::default(),
+                    ))
+                    .entry::<Node>()
+                    .and_modify(|mut node| {
+                        node.height = Val::Percent(100.);
+                        node.min_height = Val::ZERO;
+                        node.min_width = Val::ZERO;
+                        node.align_items = AlignItems::FlexStart;
+                        node.padding.right = Val::Px(18.);
+                        node.overflow = Overflow {
+                            x: OverflowAxis::Clip,
+                            y: OverflowAxis::Scroll,
+                        };
+                    });
+                body.commands()
+                    .entity(textarea)
+                    .observe(
+                        |_over: On<PointerOver>, mut vp_q: Query<&mut D2SourceScrollViewport>| {
+                            if let Ok(mut vp) = vp_q.single_mut() {
+                                vp.hovered = true;
+                            }
+                        },
+                    )
+                    .observe(
+                        |_out: On<PointerOut>, mut vp_q: Query<&mut D2SourceScrollViewport>| {
+                            if let Ok(mut vp) = vp_q.single_mut() {
+                                vp.hovered = false;
+                            }
+                        },
+                    );
 
                 // 右側 Scrollbar 軌道與滑塊（用 PointerClick 與 PointerDrag 處理互動）
                 body.spawn((
@@ -201,7 +202,7 @@ pub fn spawn_d2_source_window(
                     ZIndex(30),
                     Node {
                         position_type: PositionType::Absolute,
-                        right: Val::Px(2.0),
+                        right: Val::Px(4.0),
                         top: Val::Px(4.0),
                         bottom: Val::Px(4.0),
                         width: Val::Px(10.0),
@@ -228,8 +229,9 @@ pub fn spawn_d2_source_window(
                         ))
                         .observe(on_scroll_thumb_drag);
                 });
-            });
-        });
+            })
+            .id()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -257,6 +259,14 @@ fn handle_textarea_enter_key(
     }
 }
 
+// ScrollPosition is logical and the scrollable content excludes the input border.
+fn scroll_metrics(node: &ComputedNode) -> (f32, f32) {
+    let scale = node.inverse_scale_factor();
+    let border = node.border();
+    let visible = (node.size().y - border.min_inset.y - border.max_inset.y).max(0.) * scale;
+    (visible, (node.content_size().y * scale - visible).max(0.))
+}
+
 /// 滑鼠滾輪上下捲動 Viewport（懸停在視窗內或 TextArea 處於 focused 時生效）
 fn scroll_d2_source_viewport(
     mut wheel_evr: MessageReader<MouseWheel>,
@@ -282,8 +292,7 @@ fn scroll_d2_source_viewport(
     let is_focused = area_q.single().map(|i| i.focused).unwrap_or(false);
 
     if vp.hovered || is_focused {
-        let inv_scale = computed.inverse_scale_factor();
-        let max_scroll = ((computed.content_size().y - computed.size().y) * inv_scale).max(0.0);
+        let (_, max_scroll) = scroll_metrics(computed);
         scroll_pos.y = (scroll_pos.y + delta_y).clamp(0.0, max_scroll);
     }
 }
@@ -303,9 +312,7 @@ fn on_scroll_thumb_drag(
     };
 
     let inv_scale = viewport_node.inverse_scale_factor();
-    let view_h = viewport_node.size().y * inv_scale;
-    let content_h = viewport_node.content_size().y * inv_scale;
-    let max_scroll = (content_h - view_h).max(0.0);
+    let (_, max_scroll) = scroll_metrics(viewport_node);
     if 0.0 >= max_scroll {
         return;
     }
@@ -337,17 +344,16 @@ fn on_scroll_track_click(
     };
 
     let inv_scale = viewport_node.inverse_scale_factor();
-    let view_h = viewport_node.size().y * inv_scale;
-    let content_h = viewport_node.content_size().y * inv_scale;
-    let max_scroll = (content_h - view_h).max(0.0);
+    let (_, max_scroll) = scroll_metrics(viewport_node);
     if 0.0 >= max_scroll {
         return;
     }
 
-    let track_center_y = track_tf.translation.y * inv_scale - 14.0;
+    let track_center_y = track_tf.translation.y * inv_scale;
     let track_h = (track_node.size().y * inv_scale).max(1.0);
     let track_top = track_center_y - track_h * 0.5;
-    let ratio = ((cursor.y - track_top) / track_h).clamp(0.0, 1.0);
+    let ratio =
+        ((cursor.y * window.scale_factor() * inv_scale - track_top) / track_h).clamp(0.0, 1.0);
 
     scroll_pos.y = ratio * max_scroll;
 }
@@ -387,9 +393,7 @@ fn auto_scroll_on_focus_or_edit(
     };
 
     let inv_scale = computed.inverse_scale_factor();
-    let view_h = computed.size().y * inv_scale;
-    let content_h = computed.content_size().y * inv_scale;
-    let max_scroll = (content_h - view_h).max(0.0);
+    let (view_h, max_scroll) = scroll_metrics(computed);
 
     if 0.0 >= max_scroll {
         scroll_pos.y = 0.0;
@@ -402,7 +406,7 @@ fn auto_scroll_on_focus_or_edit(
     let (Val::Px(top), Val::Px(height)) = (cursor.top, cursor.height) else {
         return;
     };
-    let cursor_top_y = top + 10.;
+    let cursor_top_y = top + computed.padding().min_inset.y * inv_scale;
     let cursor_bottom_y = cursor_top_y + height;
     let padding = 28.0;
 
@@ -415,12 +419,12 @@ fn auto_scroll_on_focus_or_edit(
 
 /// 同步右側 Scrollbar 滑塊高度與位置
 fn update_d2_source_scrollbar(
-    viewport_q: Query<(&ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
+    mut viewport_q: Query<(&mut ScrollPosition, &ComputedNode), With<D2SourceScrollViewport>>,
     mut track_q: Query<(&mut Visibility, &ComputedNode), With<D2SourceScrollTrack>>,
     mut thumb_q: Query<&mut Node, With<D2SourceScrollThumb>>,
 ) {
-    let (Ok((scroll_pos, viewport_node)), Ok((mut track_vis, track_node)), Ok(mut thumb_node)) = (
-        viewport_q.single(),
+    let (Ok((mut scroll_pos, viewport_node)), Ok((mut track_vis, track_node)), Ok(mut thumb_node)) = (
+        viewport_q.single_mut(),
         track_q.single_mut(),
         thumb_q.single_mut(),
     ) else {
@@ -428,9 +432,16 @@ fn update_d2_source_scrollbar(
     };
 
     let inv_scale = viewport_node.inverse_scale_factor();
-    let view_h = viewport_node.size().y * inv_scale;
-    let content_h = viewport_node.content_size().y * inv_scale;
-    let max_scroll = content_h - view_h;
+    let (view_h, max_scroll) = scroll_metrics(viewport_node);
+    let content_h = view_h + max_scroll;
+    if view_h <= 0. {
+        return;
+    }
+
+    // Reflow can shorten the document when the window becomes wider.
+    if scroll_pos.y > max_scroll {
+        scroll_pos.y = max_scroll;
+    }
 
     if 1.0 >= max_scroll || 0.0 >= content_h {
         *track_vis = Visibility::Hidden;
@@ -438,8 +449,8 @@ fn update_d2_source_scrollbar(
     }
 
     *track_vis = Visibility::Inherited;
-    let track_h = (track_node.size().y * inv_scale).max(view_h - 8.0);
-    let thumb_h = ((view_h / content_h) * track_h).clamp(24.0, track_h);
+    let track_h = track_node.size().y * inv_scale;
+    let thumb_h = ((view_h / content_h) * track_h).max(24.).min(track_h);
     let ratio = (scroll_pos.y / max_scroll).clamp(0.0, 1.0);
     let max_thumb_top = (track_h - thumb_h).max(0.0);
 
@@ -463,4 +474,86 @@ fn on_toggle_d2_source_window(
             spawn_d2_source_window(root, &env, ui_root.0, &code_snapshot);
         });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn source_editor_reflows_with_window_body() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        bevy::input::InputPlugin,
+        bevy::window::WindowPlugin::default(),
+        bevy::picking::DefaultPickingPlugins,
+        AssetPlugin::default(),
+        bevy::text::TextPlugin,
+        bevy::ui::UiPlugin,
+    ))
+    .init_asset::<Image>()
+    .init_asset::<TextureAtlasLayout>();
+    let world = app.world_mut();
+    let camera = world
+        .spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(1200, 900),
+                        scale_factor: 1.,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+        ))
+        .id();
+    let code = "x".repeat(300);
+    let root = world
+        .spawn((
+            Node {
+                width: Val::Px(500.),
+                height: Val::Px(360.),
+                ..default()
+            },
+            UiTargetCamera(camera),
+        ))
+        .id();
+    world.commands().entity(root).with_children(|body| {
+        SourceEditor(&code).spawn(body, &VutEnvironment::default());
+    });
+    world.flush();
+    let (area, input) = world
+        .query::<(Entity, &ImeInputBox)>()
+        .single(world)
+        .unwrap();
+    let text = input.text_entity;
+    let font = world
+        .resource_mut::<Assets<Font>>()
+        .add(Font::from_bytes(std::fs::read("assets/font.ttf").unwrap()));
+    world.get_mut::<TextFont>(text).unwrap().font = font.into();
+    let mut heights = Vec::new();
+    for (width, height) in [(500., 360.), (320., 180.), (500., 360.)] {
+        let mut body = app.world_mut().get_mut::<Node>(root).unwrap();
+        body.width = Val::Px(width);
+        body.height = Val::Px(height);
+        app.update();
+        app.update();
+        let world = app.world();
+        let viewport = world.get::<ComputedNode>(area).unwrap();
+        let measured = world.get::<ComputedNode>(text).unwrap();
+        assert_eq!(viewport.size(), Vec2::new(width - 20., height - 20.));
+        assert!(measured.size().x < viewport.size().x);
+        let layout = world
+            .get::<bevy::text::ComputedTextBlock>(text)
+            .unwrap()
+            .buffer();
+        assert!(layout.width() <= measured.size().x + 1.);
+        assert!(layout.height() <= measured.size().y + 1.);
+        assert_eq!(scroll_metrics(viewport).1 > 0., width == 320.);
+        heights.push(measured.size().y);
+        assert_eq!(world.get::<Text>(text).unwrap().0, code);
+    }
+    assert!(heights[1] > heights[0]);
+    assert_eq!(heights[0], heights[2]);
 }
