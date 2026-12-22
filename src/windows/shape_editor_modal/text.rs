@@ -4,7 +4,7 @@ use crate::canvas::{
     shape::{ShapeKind, TextFormat, TextShape},
 };
 use crate::ime_input::ImeInputBox;
-use crate::ime_input::spawn_ime_input;
+use crate::ime_input::{ImeInputOptions, spawn_ime_input_with_options};
 use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -297,7 +297,14 @@ pub(super) fn spawn(
         },
     ))
     .with_children(|viewport| {
-        let input = spawn_ime_input(viewport, &shape.label);
+        let input = spawn_ime_input_with_options(
+            viewport,
+            &shape.label,
+            ImeInputOptions {
+                allow_enter: true,
+                ..default()
+            },
+        );
         viewport
             .commands()
             .entity(input)

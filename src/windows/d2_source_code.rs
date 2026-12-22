@@ -5,11 +5,9 @@ use bevy::picking::events::{PointerClick, PointerDrag, PointerOut, PointerOver};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
-#[cfg(not(target_arch = "wasm32"))]
-use {crate::ime_input::ImeInputText, bevy::input::keyboard::Key};
 
 use crate::canvas::{CanvasArrow, CanvasShape, CanvasVars, LayoutSettings, spawn_initial_canvas};
-use crate::ime_input::{ImeInputBox, spawn_ime_with_wrap};
+use crate::ime_input::{ImeInputBox, ImeInputOptions, spawn_ime_input_with_options};
 use crate::ui::UiRootEntity;
 #[derive(Component)]
 pub struct D2SourceWindow;
@@ -48,8 +46,6 @@ impl Plugin for D2SourceCodePlugin {
             .add_systems(
                 Update,
                 (
-                    #[cfg(not(target_arch = "wasm32"))]
-                    handle_textarea_enter_key,
                     sync_textarea_to_state,
                     scroll_d2_source_viewport,
                     auto_scroll_on_focus_or_edit,
@@ -156,8 +152,14 @@ impl Widget for SourceEditor<'_> {
                 ..default()
             })
             .with_children(|body| {
-                let textarea =
-                    spawn_ime_with_wrap(body, self.0, bevy::text::LineBreak::WordOrCharacter);
+                let textarea = spawn_ime_input_with_options(
+                    body,
+                    self.0,
+                    ImeInputOptions {
+                        allow_enter: true,
+                        wrap: bevy::text::LineBreak::WordOrCharacter,
+                    },
+                );
                 // Keep the input border fixed. Only the text and caret scroll.
                 body.commands()
                     .entity(textarea)
@@ -231,31 +233,6 @@ impl Widget for SourceEditor<'_> {
                 });
             })
             .id()
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn handle_textarea_enter_key(
-    keys: Res<ButtonInput<Key>>,
-    mut area_q: Query<&mut ImeInputBox, With<D2SourceCodeTextArea>>,
-    mut text_q: Query<&mut Text, With<ImeInputText>>,
-) {
-    if !keys.just_pressed(Key::Enter) {
-        return;
-    }
-
-    for mut input in &mut area_q {
-        if !input.focused {
-            continue;
-        }
-        let pos = input.value.floor_char_boundary(input.cursor_byte);
-        input.value.insert(pos, '\n');
-        input.cursor_byte = pos + 1;
-        input.blink_timer = 0.0;
-        input.just_focused = true;
-        if let Ok(mut text) = text_q.get_mut(input.text_entity) {
-            text.0 = input.value.clone();
-        }
     }
 }
 

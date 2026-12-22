@@ -57,7 +57,15 @@
       window.readImeCursorPos = function () {
         return imeEl ? Array.from(imeEl.value.slice(0, imeEl.selectionStart ?? imeEl.value.length)).length : 0;
       };
-      window.focusImeInput = function (initial, offset) {
+      let allowEnter = false;
+      imeEl.addEventListener("beforeinput", (event) => {
+        if (!allowEnter && !event.isComposing &&
+            (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph")) {
+          event.preventDefault();
+        }
+      });
+      window.focusImeInput = function (initial, offset, multiline = false) {
+        allowEnter = multiline;
         if (!imeEl) return;
         if (imeEl.value !== initial) imeEl.value = initial;
         imeEl.focus();

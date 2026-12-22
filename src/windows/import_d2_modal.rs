@@ -6,7 +6,7 @@ use vut::{BodyText, ButtonShape, GlassSurface, ThemedStyle, UiButton, VutEnviron
 use vut_core::TextRole;
 
 use crate::canvas::action::CanvasAction;
-use crate::ime_input::{ImeInputBox, spawn_ime_input};
+use crate::ime_input::{ImeInputBox, ImeInputOptions, spawn_ime_input_with_options};
 use crate::windows::{BlockingModal, safe_despawn};
 
 #[derive(Component)]
@@ -188,7 +188,14 @@ pub fn spawn_import_d2_modal(commands: &mut Commands, ui_root: Entity) {
 id2: "Order"
 id1 -> id2"#;
 
-            let textarea_ent = spawn_ime_input(card, initial_placeholder.to_string());
+            let textarea_ent = spawn_ime_input_with_options(
+                card,
+                initial_placeholder.to_string(),
+                ImeInputOptions {
+                    allow_enter: true,
+                    ..default()
+                },
+            );
             card.commands()
                 .entity(textarea_ent)
                 .insert(ImportD2Textarea)

@@ -16,13 +16,17 @@ mod ime_bridge {
         pub fn read_ime_cursor_pos() -> usize;
 
         #[wasm_bindgen(js_name = focusImeInput, catch)]
-        pub fn focus_ime_input(initial: &str, offset: usize) -> Result<(), JsValue>;
+        pub fn focus_ime_input(
+            initial: &str,
+            offset: usize,
+            allow_enter: bool,
+        ) -> Result<(), JsValue>;
     }
 
-    pub fn notify_js_focus(initial: &str, byte: usize) {
+    pub fn notify_js_focus(initial: &str, byte: usize, allow_enter: bool) {
         // DOM selection offsets count UTF-16 code units.
         let offset = initial[..byte].encode_utf16().count();
-        let _ = focus_ime_input(initial, offset);
+        let _ = focus_ime_input(initial, offset, allow_enter);
     }
 }
 
@@ -63,6 +67,7 @@ pub struct ImeInputBox {
     pub text_entity: Entity,
     pub cursor_entity: Entity,
     pub cursor_byte: usize,
+    pub allow_enter: bool,
     affinity: Affinity,
     pub value: String,
     pub blink_timer: f32,
@@ -74,17 +79,24 @@ pub struct ImeInputText;
 #[derive(Component)]
 pub struct ImeCursor;
 
+#[derive(Default)]
+pub struct ImeInputOptions {
+    /// Allow Enter to insert a newline. Independent of visual line wrapping.
+    pub allow_enter: bool,
+    pub wrap: bevy::text::LineBreak,
+}
+
 pub fn spawn_ime_input(
     parent: &mut ChildSpawnerCommands,
     initial_text: impl Into<String>,
 ) -> Entity {
-    spawn_ime_with_wrap(parent, initial_text, bevy::text::LineBreak::WordBoundary)
+    spawn_ime_input_with_options(parent, initial_text, default())
 }
 
-pub(crate) fn spawn_ime_with_wrap(
+pub(crate) fn spawn_ime_input_with_options(
     parent: &mut ChildSpawnerCommands,
     initial_text: impl Into<String>,
-    wrap: bevy::text::LineBreak,
+    options: ImeInputOptions,
 ) -> Entity {
     let initial = initial_text.into();
     let mut text_entity = Entity::PLACEHOLDER;
@@ -126,7 +138,7 @@ pub(crate) fn spawn_ime_with_wrap(
                                 ..default()
                             },
                             Text::new(initial.clone()),
-                            TextLayout::linebreak(wrap),
+                            TextLayout::linebreak(options.wrap),
                             TextFont {
                                 font_size: FontSize::Px(16.0),
                                 ..default()
@@ -161,6 +173,7 @@ pub(crate) fn spawn_ime_with_wrap(
         text_entity,
         cursor_entity,
         cursor_byte: initial.len(),
+        allow_enter: options.allow_enter,
         affinity: Affinity::Downstream,
         value: initial,
         blink_timer: 0.0,
@@ -302,7 +315,7 @@ fn sync_ime_text(
             }
             if input.just_focused {
                 input.cursor_byte = input.value.floor_char_boundary(input.cursor_byte);
-                ime_bridge::notify_js_focus(&input.value, input.cursor_byte);
+                ime_bridge::notify_js_focus(&input.value, input.cursor_byte, input.allow_enter);
                 input.just_focused = false;
                 continue;
             }
@@ -354,6 +367,10 @@ fn handle_fallback_typing(
             if let Ok(mut text) = text_q.get_mut(input.text_entity) {
                 let pos = text.0.floor_char_boundary(input.cursor_byte);
                 let next = match &ev.logical_key {
+                    Key::Enter if input.allow_enter => {
+                        text.0.insert(pos, '\n');
+                        pos + 1
+                    }
                     Key::Backspace if pos > 0 => {
                         let prev = text.0.floor_char_boundary(pos - 1);
                         text.0.replace_range(prev..pos, "");
@@ -508,4 +525,48 @@ fn clicks_use_scrolled_text_coordinates_and_utf8_boundaries() {
             .index(),
         text.len()
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn enter_only_inserts_at_the_caret_when_enabled() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    let mut app = App::new();
+    app.add_message::<KeyboardInput>()
+        .add_systems(Update, handle_fallback_typing);
+    let world = app.world_mut();
+    world.commands().spawn_empty().with_children(|parent| {
+        spawn_ime_input(parent, "中a");
+        spawn_ime_input_with_options(
+            parent,
+            "中a",
+            ImeInputOptions {
+                allow_enter: true,
+                ..default()
+            },
+        );
+    });
+    world.flush();
+    for mut input in world.query::<&mut ImeInputBox>().iter_mut(world) {
+        input.cursor_byte = "中".len();
+    }
+    world.write_message(KeyboardInput {
+        key_code: KeyCode::Enter,
+        logical_key: Key::Enter,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+    let world = app.world_mut();
+    let values: Vec<_> = world
+        .query::<&ImeInputBox>()
+        .iter(world)
+        .map(|i| i.value.as_str())
+        .collect();
+    assert_eq!(values, ["中a", "中\na"]);
 }
