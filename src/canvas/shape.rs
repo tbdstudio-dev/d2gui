@@ -8,15 +8,17 @@ mod basic;
 mod class;
 mod sql_table;
 mod style;
+mod text;
 use super::CanvasToolMode;
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
-pub use basic::{BasicShape, BasicShapeKind, SHAPE_KINDS};
+pub use basic::{BASIC_KINDS, BasicShape, BasicShapeKind};
 pub use class::{ClassField, ClassMember, ClassMethod, UmlClass};
 pub use sql_table::{SqlColumn, SqlTable};
 use std::sync::atomic::{AtomicU32, Ordering};
 use style::ShapeStyle;
+pub use text::{TextFormat, TextShape, TextStyle};
 
 pub const DEFAULT_SHAPE_SIZE: Vec2 = Vec2::new(130.0, 90.0);
 
@@ -39,6 +41,7 @@ pub enum ShapeKind {
     Basic(BasicShape),
     Class(UmlClass),
     SqlTable(SqlTable),
+    Text(TextShape),
 }
 impl Default for ShapeKind {
     fn default() -> Self {
@@ -48,6 +51,7 @@ impl Default for ShapeKind {
 impl ShapeKind {
     pub fn from_d2(key: &str) -> Self {
         match key {
+            "text" => Self::Text(default()),
             "class" => Self::Class(default()),
             "sql-table" | "sql_table" => Self::SqlTable(default()),
             _ => Self::Basic(BasicShape {
@@ -58,6 +62,7 @@ impl ShapeKind {
     }
     pub fn title(&self) -> Option<&'static str> {
         match self {
+            Self::Text(_) => Some("Text"),
             Self::Basic(_) => None,
             Self::Class(_) => Some("UML Class"),
             Self::SqlTable(_) => Some("SQL Table"),
@@ -128,6 +133,12 @@ impl CanvasShape {
     pub fn is_container(&self) -> bool {
         matches!(self.kind, ShapeKind::Basic(_)) && self.size != DEFAULT_SHAPE_SIZE
     }
+    fn header_text(&self) -> String {
+        match &self.kind {
+            ShapeKind::Text(t) => format!("{} · {}", t.format.label(), self.id),
+            _ => self.label.clone(),
+        }
+    }
     fn body_text(&self) -> String {
         if self.is_container() {
             return String::new();
@@ -147,6 +158,7 @@ impl CanvasShape {
         }
         let title = self.kind.title().unwrap_or("Shape");
         let lines = match &self.kind {
+            ShapeKind::Text(_) => self.label.lines().take(5).map(str::to_owned).collect(),
             ShapeKind::Basic(_) => return format!("+ id: {}", self.id),
             ShapeKind::Class(c) => {
                 summarize(title, &self.id, c.members.iter().map(ClassMember::summary))
@@ -180,6 +192,7 @@ impl fmt::Display for CanvasShape {
         let escaped = self.label.replace('"', "\\\"");
 
         match &self.kind {
+            ShapeKind::Text(t) => return t.write_d2(f, &self.id, &self.label),
             ShapeKind::Basic(b) => return b.write_d2(f, &self.id, &escaped),
             ShapeKind::Class(c) => {
                 writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
@@ -276,7 +289,7 @@ pub(super) fn refresh_shape(world: &mut World, ent: Entity, shape: CanvasShape) 
     } else {
         for child in children {
             let text = if world.get::<ShapeTitleText>(child).is_some() {
-                shape.label.clone()
+                shape.header_text()
             } else if world.get::<ShapeBodyText>(child).is_some() {
                 shape.body_text()
             } else {
@@ -297,7 +310,7 @@ fn spawn_visuals(world: &mut World, ent: Entity) {
     let size = shape.size;
     let header_h = 24.0_f32.min(size.y * 0.4);
     let border_thickness = 1.5;
-    let label_str = shape.label.clone();
+    let label_str = shape.header_text();
     let body = shape.body_text();
     let ShapeAssets {
         unit_rect,

@@ -479,3 +479,116 @@ fn removing_member_preserves_manual_spacing() {
     DeleteShape(shape(&mut w, "b").0).apply(&mut w);
     assert_eq!(shape(&mut w, "c").1, to);
 }
+
+#[test]
+fn markdown_text_survives_edit_history_and_nested_reload() {
+    use crate::canvas::shape::{ShapeKind, TextFormat};
+    let mut w = setup();
+    let input = "heading: ||md\n  # 架構圖\n\n  - A | B\n  - {x: y}; a -> b\n|| {near: top-center}\nnet: Network\nheading -> net";
+    Import(import::parse(input).unwrap()).apply(&mut w);
+    let (e, _) = shape(&mut w, "heading");
+    let mut heading = w.get::<CanvasShape>(e).unwrap().clone();
+    assert_eq!(heading.label, "# 架構圖\n\n- A | B\n- {x: y}; a -> b");
+    let ShapeKind::Text(t) = &heading.kind else {
+        panic!()
+    };
+    assert_eq!(t.format, TextFormat::Block("md".into()));
+    assert_eq!(t.near.as_deref(), Some("top-center"));
+    heading.label.push_str("\n- C || D");
+    PreviewShape(e, heading.clone()).apply(&mut w);
+    Save.apply(&mut w);
+    let code = w.resource::<D2SourceState>().code.clone();
+    assert!(code.contains("|||md"));
+    SetParent(e, Some("net".into())).apply(&mut w);
+    Save.apply(&mut w);
+    let nested = w.resource::<D2SourceState>().code.clone();
+    assert!(!nested.contains("near:"));
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Redo.apply(&mut w);
+    let mut fresh = setup();
+    Import(import::parse(&nested).unwrap()).apply(&mut fresh);
+    let note = shape(&mut fresh, "heading").0;
+    let s = fresh.get::<CanvasShape>(note).unwrap();
+    assert_eq!(s.label, heading.label);
+    assert_eq!(s.parent_id.as_deref(), Some("net"));
+    check_arrow(&mut fresh, &["heading", "net"]);
+}
+
+#[test]
+fn plain_text_preserves_quotes_braces_and_line_breaks() {
+    use crate::canvas::shape::ShapeKind;
+    let mut w = setup();
+    let note = CanvasShape::new(
+        "note".into(),
+        "A: {x}; \"測試\"\n# second line".into(),
+        ShapeKind::from_d2("text"),
+    );
+    Import(import::parse(&note.to_string()).unwrap()).apply(&mut w);
+    let e = shape(&mut w, "note").0;
+    assert_eq!(w.get::<CanvasShape>(e), Some(&note));
+}
+
+#[test]
+fn text_style_round_trip_and_history() {
+    use crate::canvas::shape::ShapeKind;
+    for input in [
+        r##"note: "Hello" {shape: text; style: {font-color: "#cc3344"; font-size: 28; bold: true; italic: false; underline: true}}"##,
+        "note: |md\n  # Hello\n| {near: top-center; style.font-color: \"#cc3344\"; style.font-size: 28; style.bold: true; style.italic: false; style.underline: true}",
+    ] {
+        let mut w = setup();
+        Import(import::parse(input).unwrap()).apply(&mut w);
+        let e = shape(&mut w, "note").0;
+        let original = w.get::<CanvasShape>(e).unwrap().clone();
+        let mut next = original.clone();
+        let ShapeKind::Text(t) = &mut next.kind else {
+            panic!()
+        };
+        assert_eq!(t.style.font_color.as_deref(), Some("#cc3344"));
+        assert_eq!(t.style.font_size, Some(28));
+        assert_eq!(t.style.bold, Some(true));
+        assert_eq!(t.style.italic, Some(false));
+        assert_eq!(t.style.underline, Some(true));
+        t.style.font_size = Some(42);
+        t.style.font_color = None;
+        PreviewShape(e, next.clone()).apply(&mut w);
+        Save.apply(&mut w);
+        Undo.apply(&mut w);
+        let e = shape(&mut w, "note").0;
+        assert_eq!(w.get::<CanvasShape>(e), Some(&original));
+        Redo.apply(&mut w);
+        let source = &w.resource::<D2SourceState>().code;
+        assert!(!source.contains("font-color"));
+        let mut fresh = setup();
+        Import(import::parse(source).unwrap()).apply(&mut fresh);
+        let e = shape(&mut fresh, "note").0;
+        assert_eq!(fresh.get::<CanvasShape>(e), Some(&next));
+    }
+}
+
+#[test]
+fn block_languages_round_trip_without_parsing_their_contents_as_d2() {
+    use crate::canvas::shape::{ShapeKind, TextFormat};
+    for &(tag, _) in TextFormat::LANGUAGES {
+        let mut w = setup();
+        let body = match tag {
+            "latex" => r"\frac{a}{b} + \sqrt{x}",
+            "sql" => "SELECT a, b FROM logs;\n-- a -> b",
+            "md" => "# Heading\n\n- a | b",
+            _ => "fn demo() {\n    // a -> b; {x: y}\n    let x = a || b;\n}",
+        };
+        let mut note = CanvasShape::new("note".into(), body.into(), ShapeKind::from_d2("text"));
+        let ShapeKind::Text(text) = &mut note.kind else {
+            panic!()
+        };
+        text.format = TextFormat::Block(tag.into());
+        text.near = Some("bottom-left".into());
+        text.style.font_size = Some(18);
+        let code = note.to_string();
+        Import(import::parse(&code).unwrap()).apply(&mut w);
+        let e = shape(&mut w, "note").0;
+        assert_eq!(w.get::<CanvasShape>(e), Some(&note), "{code}");
+        assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
+        assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
+    }
+}

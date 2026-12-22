@@ -106,6 +106,7 @@ pub(super) fn on_open_shape_editor(
                 ShapeKind::Basic(b) => {
                     super::basic::spawn(win, &env, &shape.label, b, shape.is_container())
                 }
+                ShapeKind::Text(t) => super::text::spawn(win, &env, shape, t, max_win_h),
                 ShapeKind::Class(c) => super::class::spawn(win, &env, &shape.label, c, max_win_h),
                 ShapeKind::SqlTable(t) => {
                     super::sql_table::spawn(win, &env, &shape.label, t, max_win_h)

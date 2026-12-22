@@ -2,7 +2,7 @@ use super::{
     ArrowNode, CanvasShape,
     arrow::{ArrowDirection, ArrowHeadAssets, ArrowStyle, CanvasArrow, spawn_styled_arrow},
     document::ArrowData,
-    shape::{ClassMember, ShapeKind, SqlColumn},
+    shape::{ClassMember, ShapeKind, SqlColumn, TextFormat, TextShape, TextStyle},
     spawn_draggable_shape,
 };
 use bevy::prelude::*;
@@ -13,6 +13,49 @@ pub(crate) struct ParsedGraph {
     arrows: Vec<ArrowData>,
 }
 
+// Do not tokenize D2 syntax inside Markdown, source code or formulas.
+fn block_string(input: &str) -> Option<(&str, &str, &str)> {
+    let rest = input.trim_start_matches('|');
+    let fence = &input[..input.len() - rest.len()];
+    if fence.is_empty() {
+        return None;
+    }
+    let (language, body) = rest.split_at(rest.find(char::is_whitespace)?);
+    if language.is_empty()
+        || !language
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_+.-#".contains(c))
+    {
+        return None;
+    }
+    let (content, tail) = body.split_once(fence)?;
+    Some((language, content, tail))
+}
+
+fn unindent(body: &str) -> String {
+    let body = body.trim_end_matches([' ', '\t']);
+    let Some(body) = body.strip_prefix('\n') else {
+        return body.trim().to_owned();
+    };
+    let body = body.strip_suffix('\n').unwrap_or(body);
+    let indent = body
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    body.split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                ""
+            } else {
+                &l[indent..]
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 // Split at one nesting level, keeping quoted types and constraint blocks intact.
 fn statements(text: &str) -> Vec<String> {
     let mut result = Vec::new();
@@ -21,7 +64,8 @@ fn statements(text: &str) -> Vec<String> {
     let mut quote = None;
     let mut escaped = false;
     let mut comment = false;
-    for ch in text.chars().chain(['\n']) {
+    let mut chars = text.char_indices().chain([(text.len(), '\n')]).peekable();
+    while let Some((index, ch)) = chars.next() {
         if comment {
             if ch != '\n' {
                 continue;
@@ -37,6 +81,17 @@ fn statements(text: &str) -> Vec<String> {
                 quote = None;
             }
         } else {
+            if ch == '|'
+                && current.trim_end().ends_with(':')
+                && let Some((_, _, rest)) = block_string(&text[index..])
+            {
+                let end = text.len() - rest.len();
+                current.push_str(&text[index..end]);
+                while chars.peek().is_some_and(|(i, _)| *i < end) {
+                    chars.next();
+                }
+                continue;
+            }
             match ch {
                 '"' | '\'' => quote = Some(ch),
                 '#' if current
@@ -73,16 +128,45 @@ fn value(raw: &str) -> String {
 
 fn block(rhs: &str) -> (&str, &str) {
     if let Some(inner) = rhs.trim_end().strip_suffix('}')
-        && let Some((label, body)) = inner.split_once('{')
+        && let Some(open) = inner
+            .char_indices()
+            .scan((false, false), |(quoted, escaped), (i, c)| {
+                if *escaped {
+                    *escaped = false;
+                } else if c == '\\' {
+                    *escaped = true;
+                } else if c == '"' {
+                    *quoted = !*quoted;
+                }
+                Some((c == '{' && !*quoted).then_some(i))
+            })
+            .flatten()
+            .next()
     {
-        (label.trim(), body)
+        (inner[..open].trim(), &inner[open + 1..])
     } else {
         (rhs.trim(), "")
     }
 }
 
+fn read_text_style(style: &mut TextStyle, key: &str, raw: &str) {
+    let val = value(raw);
+    match key {
+        "font-size" => style.font_size = val.parse().ok(),
+        "font-color" => style.font_color = Some(val),
+        "bold" => style.bold = val.parse().ok(),
+        "italic" => style.italic = val.parse().ok(),
+        "underline" => style.underline = val.parse().ok(),
+        _ => {
+            style.extra.insert(key.into(), raw.trim().into());
+        }
+    }
+}
 fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
-    let (label, body) = block(rhs);
+    let rhs = rhs.trim();
+    let string = block_string(rhs);
+    let (label, body) = block(string.map_or(rhs, |(_, _, rest)| rest));
+
     let properties = statements(body);
     let entries: Vec<_> = properties
         .iter()
@@ -94,6 +178,45 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
         .find(|(k, _)| *k == "shape")
         .map(|(_, v)| value(v))
         .unwrap_or_else(|| "rectangle".into());
+    if string.is_some() || kind == "text" {
+        let (format, content) = if let Some((language, body, _)) = string {
+            (TextFormat::Block(language.into()), unindent(body))
+        } else {
+            (
+                TextFormat::Plain,
+                if label.is_empty() {
+                    id.into()
+                } else {
+                    value(label)
+                },
+            )
+        };
+        let near = entries
+            .iter()
+            .find(|(k, _)| *k == "near")
+            .map(|(_, v)| value(v));
+        let mut style = TextStyle::default();
+        for (key, raw) in entries {
+            if let Some(name) = key.strip_prefix("style.") {
+                read_text_style(&mut style, name, raw);
+            } else if key == "style" {
+                for entry in statements(block(raw).1) {
+                    if let Some((name, v)) = entry.split_once(':') {
+                        read_text_style(&mut style, name.trim(), v);
+                    }
+                }
+            }
+        }
+        return CanvasShape::new(
+            id.into(),
+            content,
+            ShapeKind::Text(TextShape {
+                format,
+                near,
+                style,
+            }),
+        );
+    }
     let mut shape = CanvasShape::new(
         id.into(),
         if label.is_empty() {
@@ -140,7 +263,7 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
                         constraint,
                     });
                 }
-                ShapeKind::Basic(_) => {}
+                ShapeKind::Basic(_) | ShapeKind::Text(_) => {}
             }
         }
     }

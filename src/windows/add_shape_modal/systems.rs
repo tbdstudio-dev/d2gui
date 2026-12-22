@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use super::{
     AddShapeDraft, AddShapeErrorText, AddShapeIconInput, AddShapeIdInput, AddShapeModalOverlay,
-    AddShapeNameInput, CancelAddShapeEvent, ConfirmAddShapeEvent, SHAPE_KINDS,
+    AddShapeNameInput, CancelAddShapeEvent, ConfirmAddShapeEvent,
 };
 use crate::canvas::action::CanvasAction;
 use crate::canvas::{CanvasShape, ShapeSpawnCounter};
@@ -67,9 +67,8 @@ pub(super) fn on_create_shape(
         return;
     }
 
-    let current_idx = draft.shape_kind_index.min(SHAPE_KINDS.len() - 1);
     use crate::canvas::shape::{BasicShapeKind, ShapeKind};
-    let mut shape_kind = ShapeKind::from_d2(SHAPE_KINDS[current_idx]);
+    let mut shape_kind = ShapeKind::from_d2(draft.kind);
 
     let raw_icon = modal_icon_input_q
         .iter()

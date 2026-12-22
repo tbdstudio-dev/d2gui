@@ -11,11 +11,12 @@ use vut_core::TextRole;
 use super::{
     AddShapeDraft, AddShapeErrorText, AddShapeIconInput, AddShapeIconSection, AddShapeIdInput,
     AddShapeModalOverlay, AddShapeModalWindow, AddShapeNameInput, CancelAddShapeEvent,
-    ConfirmAddShapeEvent, SHAPE_KINDS, ShapeKindDropdownLabel, generate_random_shape_id,
+    ConfirmAddShapeEvent, ShapeKindDropdownLabel, generate_random_shape_id,
 };
 use crate::canvas::CanvasShape;
 use crate::ime_input::spawn_ime_input;
-use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
+use crate::ui::dropdown::spawn_dropdown;
+use crate::windows::shape_picker::spawn_shape_options;
 
 pub fn spawn_add_shape_modal(
     commands: &mut Commands,
@@ -24,8 +25,7 @@ pub fn spawn_add_shape_modal(
     draft: &AddShapeDraft,
 ) {
     let env = VutEnvironment::default();
-    let current_idx = draft.shape_kind_index.min(SHAPE_KINDS.len() - 1);
-    let current_label = SHAPE_KINDS[current_idx];
+    let current_label = draft.kind;
 
     commands.entity(ui_root).with_children(|root| {
         root.spawn((
@@ -46,7 +46,7 @@ pub fn spawn_add_shape_modal(
             },
             ThemedStyle::glass(3),
             GlassSurface::frosted(3),
-            ZIndex(35),
+            ZIndex(300),
             Pickable::default(),
         ))
         .observe(|mut ev: On<PointerClick>| {
@@ -168,37 +168,35 @@ fn spawn_modal_body(card: &mut ChildSpawnerCommands, env: &VutEnvironment, curre
         kind_label(current_label),
         304.0,
         304.0,
-        Some(240.0),
+        Some(340.),
         ShapeKindDropdownLabel,
         |menu| {
-            for (idx, &kind) in SHAPE_KINDS.iter().enumerate() {
-                spawn_dropdown_option(menu, kind_label(kind), move |cmds| {
-                    cmds.queue(move |world: &mut World| {
-                        if let Some(mut d) = world.get_resource_mut::<AddShapeDraft>() {
-                            d.shape_kind_index = idx;
-                        }
-                        if let Some(mut txt) = world
-                            .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
-                            .iter_mut(world)
-                            .next()
-                        {
-                            txt.0 = kind_label(kind).to_string();
-                        }
-                        // 只有選擇 "image" 時才顯示 Icon URL 輸入框
-                        if let Some(mut sec_node) = world
-                            .query_filtered::<&mut Node, With<AddShapeIconSection>>()
-                            .iter_mut(world)
-                            .next()
-                        {
-                            sec_node.display = if kind == "image" {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            };
-                        }
-                    });
+            spawn_shape_options(menu, false, |cmds, kind| {
+                cmds.queue(move |world: &mut World| {
+                    if let Some(mut d) = world.get_resource_mut::<AddShapeDraft>() {
+                        d.kind = kind;
+                    }
+                    if let Some(mut txt) = world
+                        .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
+                        .iter_mut(world)
+                        .next()
+                    {
+                        txt.0 = kind_label(kind).to_string();
+                    }
+                    // 只有選擇 "image" 時才顯示 Icon URL 輸入框
+                    if let Some(mut sec_node) = world
+                        .query_filtered::<&mut Node, With<AddShapeIconSection>>()
+                        .iter_mut(world)
+                        .next()
+                    {
+                        sec_node.display = if kind == "image" {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                    }
                 });
-            }
+            })
         },
     );
     let is_image = current_label == "image";

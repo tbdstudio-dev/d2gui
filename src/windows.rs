@@ -5,6 +5,7 @@ pub mod d2_source_code;
 pub mod d2_svg;
 pub mod import_d2_modal;
 pub mod shape_editor_modal;
+mod shape_picker;
 pub mod toolbar;
 
 pub use add_shape_modal::{AddShapeModalOverlay, AddShapeModalPlugin, spawn_add_shape_modal};

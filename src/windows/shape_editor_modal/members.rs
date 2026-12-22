@@ -134,7 +134,7 @@ impl Draft<'_, '_> {
             draft.label = shape.id.clone();
         }
         match &mut draft.kind {
-            ShapeKind::Basic(_) => return Ok(None),
+            ShapeKind::Basic(_) | ShapeKind::Text(_) => return Ok(None),
             ShapeKind::Class(c) => c.members.clear(),
             ShapeKind::SqlTable(t) => t.columns.clear(),
         }

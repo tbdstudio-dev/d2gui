@@ -22,6 +22,10 @@ mod d2_bridge {
 
         #[wasm_bindgen(js_name = readLatestD2Svg)]
         pub fn read_latest_d2_svg() -> String;
+        #[wasm_bindgen(js_name = readD2Preview)]
+        pub fn read_preview() -> String;
+        #[wasm_bindgen(js_name = readD2Overlay)]
+        pub fn read_overlay() -> String;
     }
 }
 
@@ -74,6 +78,8 @@ fn poll_d2_svg_result(
             &children_q,
             &icon_channel, // <-- 2. 傳入第 6 個參數
             &new_svg,
+            &d2_bridge::read_preview(),
+            d2_bridge::read_overlay(),
         );
     }
     #[cfg(not(target_arch = "wasm32"))]

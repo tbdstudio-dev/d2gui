@@ -7,7 +7,7 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use svg_img::{IconFetchChannel, poll_fetched_d2_icons};
-use svg_parser::{d2_dash_svg_to_smil, extract_svg_texts, inner_viewbox};
+use svg_parser::{d2_dash_svg_to_smil, diagram_svg, extract_svg_texts, inner_viewbox};
 use vut::{
     AnimatedVector, AnimatedVectorView, Column, HasModifier, VutEnvironment, Widget,
     docking::window::SubWindow, vut,
@@ -224,35 +224,51 @@ pub fn rebuild_d2_svg_stage(
     slot_node: &Node,
     children_q: &Query<&Children>,
     icon_channel: &svg_img::IconFetchChannel,
-    svg_str: &str,
+    original: &str,
+    preview: &str,
+    overlay: String,
 ) {
-    let smil_svg = d2_dash_svg_to_smil(svg_str);
+    let svg_str = if preview.is_empty() {
+        original
+    } else {
+        preview
+    };
+    let doc = match roxmltree::Document::parse(svg_str) {
+        Ok(doc) => doc,
+        Err(err) => {
+            warn!("Invalid D2 SVG: {err}");
+            return;
+        }
+    };
+    let diagram = diagram_svg(&doc);
+    let smil_svg = d2_dash_svg_to_smil(diagram);
 
     info!("=== SMIL SVG ===\n{smil_svg}");
     let vector = match AnimatedVector::from_svg_str(&smil_svg) {
         Ok(v) => v,
         Err(e) => {
-            let err_str = format!("{e:?}");
-            // 針對 1:2147 印出前後片段方便除錯
-            let pos = 2147usize.min(smil_svg.len());
-            let start = pos.saturating_sub(120);
-            let end = (pos + 120).min(smil_svg.len());
-            warn!(
-                "D2 SVG parse failed: {err_str}\nContext around {pos}: {}",
-                &smil_svg[start..end]
-            );
+            warn!("D2 SVG parse failed: {e:?}");
             return;
         }
     };
-    let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(svg_str);
-    let texts = extract_svg_texts(svg_str);
-    let imgs = svg_img::extract_svg_images(svg_str);
+    let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(diagram);
+    let texts = extract_svg_texts(&doc);
+    let mut imgs = svg_img::extract_svg_images(svg_str);
+    if !overlay.is_empty() {
+        imgs.push(svg_img::SvgImageItem {
+            x: vb_x,
+            y: vb_y,
+            w: vb_w,
+            h: vb_h,
+            href: overlay,
+        });
+    }
 
     slot.vb_x = vb_x;
     slot.vb_y = vb_y;
     slot.vb_w = vb_w;
     slot.vb_h = vb_h;
-    slot.latest_svg = svg_str.to_string();
+    slot.latest_svg = original.to_string();
 
     if let Ok(children) = children_q.get(stage_entity) {
         for child in children.iter() {
@@ -299,7 +315,7 @@ pub fn rebuild_d2_svg_stage(
             let size = t.font_size * scale;
             let cx = offset_x + (t.x - vb_x) * scale;
             let cy = offset_y + (t.y - vb_y) * scale;
-            stage.spawn((
+            let mut label = stage.spawn((
                 D2SvgTextNode {
                     orig_x: t.x,
                     orig_y: t.y,
@@ -308,6 +324,16 @@ pub fn rebuild_d2_svg_stage(
                 Text::new(t.content),
                 TextFont {
                     font_size: FontSize::Px(size),
+                    weight: if t.bold {
+                        bevy::text::FontWeight::BOLD
+                    } else {
+                        bevy::text::FontWeight::NORMAL
+                    },
+                    style: if t.italic {
+                        bevy::text::FontStyle::Italic
+                    } else {
+                        bevy::text::FontStyle::Normal
+                    },
                     ..default()
                 },
                 TextColor(t.color),
@@ -321,6 +347,9 @@ pub fn rebuild_d2_svg_stage(
                 },
                 Pickable::IGNORE,
             ));
+            if t.underline {
+                label.insert(bevy::text::Underline);
+            }
         }
 
         svg_img::spawn_svg_icon_slots(

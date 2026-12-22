@@ -18,7 +18,7 @@ macro_rules! basic_kinds {
             Other(String),
         }
 
-        pub const SHAPE_KINDS: &[&str] = &["rectangle", "sql-table", "class", $($key),*];
+        pub const BASIC_KINDS: &[&str] = &["rectangle", $($key),*];
 
         impl BasicShapeKind {
             pub(super) fn from_d2(key: &str) -> Self {

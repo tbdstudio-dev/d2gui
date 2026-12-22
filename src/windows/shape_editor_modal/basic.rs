@@ -1,20 +1,19 @@
 use crate::canvas::shape::{BasicShape, ShapeKind, kind_label};
 use crate::canvas::{CanvasShape, OpenShapeEditorEvent};
 use crate::ime_input::spawn_ime_input;
-use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
+use crate::ui::dropdown::spawn_dropdown;
+use crate::windows::shape_picker::spawn_shape_options;
 use bevy::prelude::*;
 use vut::{BodyText, ColorPicker, HasModifier, Slider, ToggleSwitch, VutEnvironment, Widget};
 use vut_core::OklchColor;
 
-use super::{
-    EditorField, SHAPE_KINDS, ShapeEditorScrollBody, ShapeEditorWindow, ShapeKindDropdownLabel,
-};
-fn parse_hex_to_oklch(hex: Option<&str>, fallback: OklchColor) -> OklchColor {
+use super::{EditorField, ShapeEditorScrollBody, ShapeEditorWindow, ShapeKindDropdownLabel};
+pub(super) fn parse_hex_to_oklch(hex: Option<&str>, fallback: OklchColor) -> OklchColor {
     let Some(raw) = hex else {
         return fallback;
     };
     let s = raw.trim().trim_start_matches('#');
-    if s.len() != 6 {
+    if s.len() != 6 || !s.is_ascii() {
         return fallback;
     }
     let Ok(r) = u8::from_str_radix(&s[0..2], 16) else {
@@ -79,51 +78,46 @@ pub(super) fn spawn(
                 initial_kind,
                 360.0,
                 360.0,
-                Some(220.0),
+                Some(340.),
                 ShapeKindDropdownLabel,
                 move |menu| {
-                    for &kind in SHAPE_KINDS {
-                        if container && ShapeKind::from_d2(kind).title().is_some() {
-                            continue;
-                        }
-                        spawn_dropdown_option(menu, kind_label(kind), move |cmds| {
-                            cmds.queue(move |world: &mut World| {
-                                let target = world
-                                    .query::<&ShapeEditorWindow>()
-                                    .iter(world)
-                                    .next()
-                                    .map(|w| w.shape_entity);
-                                if let Some(ent) = target {
-                                    if let Some(mut sh) = world.get::<CanvasShape>(ent).cloned() {
-                                        let next = ShapeKind::from_d2(kind);
-                                        let specialized = next.title().is_some();
-                                        match (&mut sh.kind, next) {
-                                            (ShapeKind::Basic(current), ShapeKind::Basic(next)) => {
-                                                current.kind = next.kind;
-                                                current.style.sanitize_for_kind(&current.kind);
-                                            }
-                                            (_, next) => {
-                                                sh.kind = next;
-                                                sh.size = crate::canvas::shape::STRUCTURED_SIZE;
-                                            }
+                    spawn_shape_options(menu, container, |cmds, kind| {
+                        cmds.queue(move |world: &mut World| {
+                            let target = world
+                                .query::<&ShapeEditorWindow>()
+                                .iter(world)
+                                .next()
+                                .map(|w| w.shape_entity);
+                            if let Some(ent) = target {
+                                if let Some(mut sh) = world.get::<CanvasShape>(ent).cloned() {
+                                    let next = ShapeKind::from_d2(kind);
+                                    let specialized = next.title().is_some();
+                                    match (&mut sh.kind, next) {
+                                        (ShapeKind::Basic(current), ShapeKind::Basic(next)) => {
+                                            current.kind = next.kind;
+                                            current.style.sanitize_for_kind(&current.kind);
                                         }
-                                        crate::canvas::action::CanvasAction::PreviewShape(ent, sh)
-                                            .apply(world);
-                                        if specialized {
-                                            world.commands().trigger(OpenShapeEditorEvent(ent));
+                                        (_, next) => {
+                                            sh.kind = next;
+                                            sh.size = crate::canvas::shape::STRUCTURED_SIZE;
                                         }
                                     }
+                                    crate::canvas::action::CanvasAction::PreviewShape(ent, sh)
+                                        .apply(world);
+                                    if specialized {
+                                        world.commands().trigger(OpenShapeEditorEvent(ent));
+                                    }
                                 }
-                                if let Some(mut txt) = world
-                                    .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
-                                    .iter_mut(world)
-                                    .next()
-                                {
-                                    txt.0 = kind_label(kind).to_string();
-                                }
-                            });
+                            }
+                            if let Some(mut txt) = world
+                                .query_filtered::<&mut Text, With<ShapeKindDropdownLabel>>()
+                                .iter_mut(world)
+                                .next()
+                            {
+                                txt.0 = kind_label(kind).to_string();
+                            }
                         });
-                    }
+                    })
                 },
             );
 

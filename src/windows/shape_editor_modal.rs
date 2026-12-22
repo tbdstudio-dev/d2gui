@@ -4,6 +4,7 @@ mod class;
 mod members;
 mod sql_table;
 mod systems;
+mod text;
 mod ui;
 
 use bevy::prelude::*;
@@ -13,7 +14,6 @@ use crate::canvas::action::CanvasAction;
 use crate::ui::dropdown::{DropdownPortal, close_all_dropdowns};
 use crate::windows::safe_despawn;
 
-use crate::canvas::shape::SHAPE_KINDS;
 use systems::{scroll_shape_editor_body, sync_editor_to_canvas_shape, sync_shape_editor_readouts};
 use ui::on_open_shape_editor;
 
@@ -65,6 +65,7 @@ impl Plugin for ShapeEditorPlugin {
                 Update,
                 (
                     scroll_shape_editor_body,
+                    text::sync_position_visibility,
                     sync_shape_editor_readouts,
                     sync_editor_to_canvas_shape,
                 ),
@@ -112,6 +113,7 @@ fn on_save_shape_editor(
     ed_q: Query<(Entity, &ShapeEditorWindow)>,
     shapes: Query<&CanvasShape>,
     draft: members::Draft,
+    text: text::Inputs,
     mut node_queries: ParamSet<(
         Query<(&mut Text, &mut Node), With<ShapeEditorErrorText>>,
         Query<(&mut Node, &DropdownPortal)>,
@@ -124,7 +126,13 @@ fn on_save_shape_editor(
     if let Ok(shape) = shapes.get(ed.shape_entity) {
         let updated = validate_shape_for_save(shape)
             .map_err(str::to_owned)
-            .and_then(|_| draft.read(shape));
+            .and_then(|_| {
+                if matches!(shape.kind, ShapeKind::Text(_)) {
+                    text.read(shape).map(Some)
+                } else {
+                    draft.read(shape)
+                }
+            });
         match updated {
             Ok(Some(next)) => commands.queue(CanvasAction::PreviewShape(ed.shape_entity, next)),
             Ok(None) => {}

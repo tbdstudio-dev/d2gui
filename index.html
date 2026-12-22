@@ -83,13 +83,73 @@
       return await window._d2Instance.render(result.diagram, result.renderOptions);
     };
 
+    // D2 uses positioned syntax tokens and MathJax paths that the canvas text
+    // renderer cannot lay out. Let the browser paint just those groups, leaving
+    // the vector diagram, animated edges and original download intact.
+    async function blockPreview(svg) {
+      if (!svg.includes('light-code') && !svg.includes('data-mml-node')) return null;
+      const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+      const diagram = doc.querySelector("svg.d2-svg");
+      if (!diagram) return null;
+      const groups = [...diagram.querySelectorAll("g.light-code, g.dark-code")];
+      for (const math of diagram.querySelectorAll('svg[role="img"]')) {
+        if (math.querySelector('[data-mml-node="math"]')) groups.push(math.parentElement);
+      }
+      if (!groups.length) return null;
+
+      const layer = diagram.cloneNode(false);
+      layer.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      layer.removeAttribute("data-d2-animation");
+      const {width, height} = diagram.viewBox.baseVal;
+      const scale = Math.min(3, 4096 / Math.max(width, height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.ceil(width * scale));
+      canvas.height = Math.max(1, Math.ceil(height * scale));
+      layer.setAttribute("width", canvas.width);
+      layer.setAttribute("height", canvas.height);
+      for (const style of diagram.querySelectorAll("style")) layer.append(style.cloneNode(true));
+      for (const group of groups) {
+        let copy = group.cloneNode(true);
+        for (let el = group.parentElement; el && el !== diagram; el = el.parentElement) {
+          const parent = el.cloneNode(false);
+          parent.removeAttribute("id");
+          parent.style.animation = "none";
+          parent.style.opacity = "1";
+          parent.append(copy);
+          copy = parent;
+        }
+        layer.append(copy);
+        group.remove();
+      }
+      const xml = new XMLSerializer();
+      const url = URL.createObjectURL(new Blob([xml.serializeToString(layer)], {type:"image/svg+xml"}));
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        canvas.getContext("2d").drawImage(image, 0, 0);
+        return {vector: xml.serializeToString(doc), overlay: canvas.toDataURL()};
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    let preview = null;
+    let generation = 0;
     let _d2DebounceTimer = null;
     window.requestRenderD2 = function (code) {
+      const request = ++generation;
       clearTimeout(_d2DebounceTimer);
       _d2DebounceTimer = setTimeout(async () => {
         try {
           const svg = await window.renderD2Svg(code);
           if (typeof svg === "string" && svg.length > 0) {
+            const layers = await blockPreview(svg).catch(err => {
+              console.warn("D2 block preview failed", err);
+              return null;
+            });
+            if (request !== generation) return;
+            preview = layers;
             window._latestD2Svg = svg;
             window._d2RenderVersion += 1;
           }
@@ -103,6 +163,8 @@
       return window._d2RenderVersion || 0;
     };
 
+    window.readD2Preview = () => preview?.vector ?? "";
+    window.readD2Overlay = () => preview?.overlay ?? "";
     window.readLatestD2Svg = function () {
       return window._latestD2Svg || "";
     };

@@ -252,7 +252,13 @@ pub(super) fn reparent(world: &mut World, e: Entity, parent: Option<String>) -> 
         }
     }
     let rows = automatic_rows(world, s.parent_id.clone());
-    world.get_mut::<CanvasShape>(e).unwrap().parent_id = parent.clone();
+    let mut moved = world.get_mut::<CanvasShape>(e).unwrap();
+    moved.parent_id = parent.clone();
+    if parent.is_some()
+        && let ShapeKind::Text(text) = &mut moved.kind
+    {
+        text.near = None;
+    }
     translate(world, &id, target - old);
     fit_changed(
         world,

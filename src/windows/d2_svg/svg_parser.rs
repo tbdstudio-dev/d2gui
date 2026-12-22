@@ -11,15 +11,14 @@ pub(super) struct SvgText {
     pub(super) content: String,
     pub(super) anchor_offset: f32,
     pub(super) color: Color,
+    pub(super) bold: bool,
+    pub(super) italic: bool,
+    pub(super) underline: bool,
 }
 
 fn attr_str<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let key = format!(r#"{name}=""#);
     tag.split(&key).nth(1)?.split('"').next()
-}
-
-fn attr_f32(tag: &str, name: &str) -> Option<f32> {
-    attr_str(tag, name)?.trim().parse().ok()
 }
 
 fn style_val<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
@@ -29,13 +28,23 @@ fn style_val<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
     })
 }
 
+// D2 may add a generated class before d2-svg. Locate the complete diagram
+// rather than stopping at the first closing tag inside a Markdown viewport.
+pub(super) fn diagram_svg<'a>(doc: &roxmltree::Document<'a>) -> &'a str {
+    let diagram = doc
+        .descendants()
+        .find(|node| {
+            node.has_tag_name("svg")
+                && node
+                    .attribute("class")
+                    .is_some_and(|classes| classes.split_whitespace().any(|c| c == "d2-svg"))
+        })
+        .unwrap_or_else(|| doc.root_element());
+    &doc.input_text()[diagram.range()]
+}
+
 pub(super) fn inner_viewbox(svg: &str) -> (f32, f32, f32, f32) {
-    let slice = svg
-        .find(r#"<svg class="d2-svg""#)
-        .map(|i| &svg[i..])
-        .unwrap_or(svg);
-    slice
-        .split(r#"viewBox=""#)
+    svg.split(r#"viewBox=""#)
         .nth(1)
         .and_then(|s| s.split('"').next())
         .map(|vb| {
@@ -52,55 +61,75 @@ pub(super) fn inner_viewbox(svg: &str) -> (f32, f32, f32, f32) {
         .unwrap_or((-101.0, -101.0, 415.0, 766.0))
 }
 
-pub(super) fn extract_svg_texts(svg: &str) -> Vec<SvgText> {
+pub(super) fn extract_svg_texts(doc: &roxmltree::Document<'_>) -> Vec<SvgText> {
     let mut out = Vec::new();
-    let mut rest = svg;
-    while let Some(idx) = rest.find("<text") {
-        let after = &rest[idx..];
-        let Some(open_end) = after.find('>') else {
-            break;
-        };
-        let open = &after[..open_end];
-        let body = &after[open_end + 1..];
-        let Some(close) = body.find("</text>") else {
-            break;
-        };
-        let content = body[..close]
-            .trim()
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace("&amp;", "&");
-        let style = attr_str(open, "style").unwrap_or("");
-        let font_size = attr_f32(open, "font-size")
-            .or_else(|| {
-                style_val(style, "font-size").and_then(|v| v.trim_end_matches("px").parse().ok())
-            })
-            .unwrap_or(16.0);
 
-        if let (Some(x), Some(y)) = (attr_f32(open, "x"), attr_f32(open, "y")) {
-            let anchor_offset =
-                match style_val(style, "text-anchor").or_else(|| attr_str(open, "text-anchor")) {
-                    Some("start") => 0.,
-                    Some("end") => -100.,
-                    _ => -50.,
-                };
-            let color = style_val(style, "fill")
-                .or_else(|| attr_str(open, "fill"))
-                .and_then(|v| Srgba::hex(v).ok())
-                .map(Color::Srgba)
-                .unwrap_or(Color::srgb_u8(0x0A, 0x0F, 0x25));
+    for node in doc.descendants().filter(|n| n.has_tag_name("text")) {
+        let offset =
+            node.ancestors()
+                .filter(|n| n.has_tag_name("svg"))
+                .fold(Vec2::ZERO, |pos, n| {
+                    pos + Vec2::new(
+                        n.attribute("x").and_then(|v| v.parse().ok()).unwrap_or(0.),
+                        n.attribute("y").and_then(|v| v.parse().ok()).unwrap_or(0.),
+                    )
+                });
+        let style = node.attribute("style").unwrap_or("");
+        let font_size = node
+            .attribute("font-size")
+            .or_else(|| style_val(style, "font-size"))
+            .and_then(|v| v.trim_end_matches("px").parse().ok())
+            .unwrap_or(16.);
+        let class = node.attribute("class").unwrap_or("");
+        let bold = class.contains("-bold") || class.contains("-semibold");
+        let italic = class.contains("-italic");
+        let underline = class.contains("text-underline")
+            || node.attribute("text-decoration") == Some("underline");
+        let anchor_offset =
+            match style_val(style, "text-anchor").or_else(|| node.attribute("text-anchor")) {
+                Some("middle") => -50.,
+                Some("end") => -100.,
+                _ => 0.,
+            };
+        let color = style_val(style, "fill")
+            .or_else(|| node.attribute("fill"))
+            .and_then(|v| Srgba::hex(v).ok())
+            .map(Color::Srgba)
+            .unwrap_or(Color::srgb_u8(0x0A, 0x0F, 0x25));
+        let Some(x) = node.attribute("x").and_then(|v| v.parse::<f32>().ok()) else {
+            continue;
+        };
+        let Some(mut y) = node.attribute("y").and_then(|v| v.parse::<f32>().ok()) else {
+            continue;
+        };
+        for part in node
+            .children()
+            .filter(|n| n.is_text() || n.has_tag_name("tspan"))
+        {
+            let content = part.text().unwrap_or("");
+            y += part
+                .attribute("dy")
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.);
+            if content.trim().is_empty() {
+                continue;
+            }
+            let x = part
+                .attribute("x")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(x);
             out.push(SvgText {
+                x: x + offset.x,
+                y: y + offset.y,
                 anchor_offset,
+                bold,
+                italic,
+                underline,
                 color,
-                x,
-                y,
                 font_size,
-                content,
+                content: content.to_owned(),
             });
         }
-        rest = &body[close + "</text>".len()..];
     }
     out
 }
@@ -266,24 +295,11 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
         .map(|s| s.as_str())
         .unwrap_or("#0D32B2");
 
-    let inner = if let Some(pos) = svg.find(r#"<svg class="d2-svg""#) {
-        let after = &svg[pos..];
-        let body_start = after.find('>').map(|i| i + 1).unwrap_or(0);
-        let body = &after[body_start..];
-
-        match body.find("</svg>") {
-            Some(end_idx) => body[..end_idx].to_string(),
-            None => body
-                .trim_end()
-                .strip_suffix("</svg>")
-                .unwrap_or(body)
-                .to_string(),
-        }
-    } else {
-        svg.to_string()
-    };
-
-    let cleaned = strip_tag_block(&inner, "style");
+    let inner = svg
+        .split_once('>')
+        .and_then(|(_, body)| body.rsplit_once("</svg>"))
+        .map_or(svg, |(inner, _)| inner);
+    let cleaned = strip_tag_block(inner, "style");
     let cleaned = strip_tag_block(&cleaned, "mask");
     let cleaned = strip_tag_block(&cleaned, "pattern");
 
@@ -533,15 +549,41 @@ fn parse_path_points(d: &str) -> Vec<Vec2> {
 
 #[test]
 fn table_and_class_text_preserve_colors_and_alignment() {
-    let texts = extract_svg_texts(
-        r##"<text x="100" y="30" fill="#FFFFFF" style="text-anchor:middle;font-size:24px">MyClass</text>
+    let doc = roxmltree::Document::parse(
+        r##"<svg><text x="100" y="30" fill="#FFFFFF" style="text-anchor:middle;font-size:24px">MyClass</text>
         <text x="30" y="60" style="text-anchor:start">field</text>
-        <text x="200" y="60" style="text-anchor:end">List&lt;int&gt;</text>"##,
-    );
+        <text x="200" y="60" style="text-anchor:end">List&lt;int&gt;</text></svg>"##,
+    ).unwrap();
+    let texts = extract_svg_texts(&doc);
     assert_eq!(texts.len(), 3);
     assert_eq!(texts[0].color, Color::srgb_u8(255, 255, 255));
     assert_eq!(texts[0].anchor_offset, -50.);
     assert_eq!(texts[1].anchor_offset, 0.);
     assert_eq!(texts[2].anchor_offset, -100.);
     assert_eq!(texts[2].content, "List<int>");
+}
+
+#[test]
+fn markdown_viewport_and_multiline_labels_keep_their_coordinates() {
+    let doc = roxmltree::Document::parse(
+        r#"<svg viewBox="0 0 400 300">
+        <svg class="d2-123 d2-svg" viewBox="-20 -10 400 300">
+          <svg x="80" y="-10"><text x="3" y="32">Title</text></svg>
+          <text x="40" y="60"><tspan x="40" dy="0">A</tspan><tspan x="40" dy="18">B</tspan></text>
+        </svg></svg>"#,
+    )
+    .unwrap();
+    let diagram = diagram_svg(&doc);
+    assert_eq!(inner_viewbox(diagram), (-20., -10., 400., 300.));
+    let vector = d2_dash_svg_to_smil(diagram);
+    assert!(roxmltree::Document::parse(&vector).is_ok());
+    assert!(vector.contains(">B</tspan>"));
+    let texts = extract_svg_texts(&doc);
+    assert_eq!(texts.len(), 3);
+    assert_eq!(
+        (texts[0].x, texts[0].y, texts[0].anchor_offset),
+        (83., 22., 0.)
+    );
+    assert_eq!((texts[1].y, texts[2].y), (60., 78.));
+    assert_eq!(texts[2].content, "B");
 }
