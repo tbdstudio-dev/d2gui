@@ -246,8 +246,9 @@ fn handle_textarea_enter_key(
         if !input.focused {
             continue;
         }
-        input.value.push('\n');
-        input.cursor_byte = input.value.len();
+        let pos = input.value.floor_char_boundary(input.cursor_byte);
+        input.value.insert(pos, '\n');
+        input.cursor_byte = pos + 1;
         input.blink_timer = 0.0;
         input.just_focused = true;
         if let Ok(mut text) = text_q.get_mut(input.text_entity) {

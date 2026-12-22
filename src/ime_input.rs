@@ -16,11 +16,13 @@ mod ime_bridge {
         pub fn read_ime_cursor_pos() -> usize;
 
         #[wasm_bindgen(js_name = focusImeInput, catch)]
-        pub fn focus_ime_input(initial: &str) -> Result<(), JsValue>;
+        pub fn focus_ime_input(initial: &str, offset: usize) -> Result<(), JsValue>;
     }
 
-    pub fn notify_js_focus(initial: &str) {
-        let _ = focus_ime_input(initial);
+    pub fn notify_js_focus(initial: &str, byte: usize) {
+        // DOM selection offsets count UTF-16 code units.
+        let offset = initial[..byte].encode_utf16().count();
+        let _ = focus_ime_input(initial, offset);
     }
 }
 
@@ -61,6 +63,7 @@ pub struct ImeInputBox {
     pub text_entity: Entity,
     pub cursor_entity: Entity,
     pub cursor_byte: usize,
+    affinity: Affinity,
     pub value: String,
     pub blink_timer: f32,
 }
@@ -144,6 +147,7 @@ pub fn spawn_ime_input(
         text_entity,
         cursor_entity,
         cursor_byte: initial.len(),
+        affinity: Affinity::Downstream,
         value: initial,
         blink_timer: 0.0,
     });
@@ -162,9 +166,12 @@ fn handle_mouse_focus_click(
             &ComputedNode,
             &UiGlobalTransform,
             &bevy::ui::ComputedStackIndex,
+            Option<&bevy::ui::CalculatedClip>,
         ),
         With<ImeInputBox>,
     >,
+    mut inputs: Query<&mut ImeInputBox>,
+    texts: Query<(&ComputedTextBlock, &ComputedNode, &UiGlobalTransform), With<ImeInputText>>,
     mut active_focus: ResMut<ActiveImeFocus>,
 ) {
     if !mouse_buttons.just_pressed(MouseButton::Left) {
@@ -185,20 +192,9 @@ fn handle_mouse_focus_click(
     let physical_cursor = cursor_pos * scale;
     let mut best_hit: Option<(u32, Entity)> = None;
 
-    for (entity, computed, transform, stack) in &box_q {
-        let size = computed.size();
-        if size.x <= 0.0 || size.y <= 0.0 {
-            continue;
-        }
-        let center = transform.translation;
-        let half = size * 0.5;
-        let min = center - half;
-        let max = center + half;
-
-        if physical_cursor.x >= min.x
-            && physical_cursor.x <= max.x
-            && physical_cursor.y >= min.y
-            && physical_cursor.y <= max.y
+    for (entity, computed, transform, stack, clip) in &box_q {
+        if computed.contains_point(*transform, physical_cursor)
+            && clip.is_none_or(|c| c.contains_point(physical_cursor))
         {
             let z = stack.0;
             if best_hit.map(|(best_z, _)| z >= best_z).unwrap_or(true) {
@@ -208,6 +204,19 @@ fn handle_mouse_focus_click(
     }
 
     active_focus.0 = best_hit.map(|(_, e)| e);
+    let Some((_, entity)) = best_hit else { return };
+    let Ok(mut input) = inputs.get_mut(entity) else {
+        return;
+    };
+    let Ok((block, node, transform)) = texts.get(input.text_entity) else {
+        return;
+    };
+    let Some(cursor) = cursor_at_click(block.buffer(), transform, node.size(), physical_cursor)
+    else {
+        return;
+    };
+    input.cursor_byte = input.value.floor_char_boundary(cursor.index());
+    input.affinity = cursor.affinity();
 }
 /// 2. 按下 Esc 鍵時解除焦點
 fn unfocus_on_esc(
@@ -260,9 +269,6 @@ fn sync_focus_state(
         if should_focus {
             input.just_focused = true;
             *border = BorderColor::all(Color::srgb(0.35, 0.65, 1.0));
-
-            #[cfg(target_arch = "wasm32")]
-            ime_bridge::notify_js_focus(&input.value);
         } else {
             input.just_focused = false;
             *border = BorderColor::all(Color::srgb(0.35, 0.38, 0.45));
@@ -281,8 +287,8 @@ fn sync_ime_text(
                 continue;
             }
             if input.just_focused {
-                input.cursor_byte = input.value.len();
-                ime_bridge::notify_js_focus(&input.value);
+                input.cursor_byte = input.value.floor_char_boundary(input.cursor_byte);
+                ime_bridge::notify_js_focus(&input.value, input.cursor_byte);
                 input.just_focused = false;
                 continue;
             }
@@ -297,6 +303,7 @@ fn sync_ime_text(
 
             if input.cursor_byte != byte_idx || input.value != current {
                 input.cursor_byte = byte_idx;
+                input.affinity = Affinity::Downstream;
                 input.blink_timer = 0.;
             }
             if input.value != current {
@@ -331,23 +338,23 @@ fn handle_fallback_typing(
                 continue;
             }
             if let Ok(mut text) = text_q.get_mut(input.text_entity) {
-                match &ev.logical_key {
-                    Key::Backspace => {
-                        text.0.pop();
-                        input.value = text.0.clone();
-                        input.cursor_byte = input.value.len();
-                        input.blink_timer = 0.0;
+                let pos = text.0.floor_char_boundary(input.cursor_byte);
+                let next = match &ev.logical_key {
+                    Key::Backspace if pos > 0 => {
+                        let prev = text.0.floor_char_boundary(pos - 1);
+                        text.0.replace_range(prev..pos, "");
+                        prev
                     }
-                    Key::Character(ch) => {
-                        if !ch.chars().all(|c| c.is_control()) {
-                            text.0.push_str(ch.as_str());
-                            input.value = text.0.clone();
-                            input.cursor_byte = input.value.len();
-                            input.blink_timer = 0.0;
-                        }
+                    Key::Character(ch) if !ch.chars().all(|c| c.is_control()) => {
+                        text.0.insert_str(pos, ch);
+                        pos + ch.len()
                     }
-                    _ => {}
-                }
+                    _ => continue,
+                };
+                input.value.clone_from(&text.0);
+                input.cursor_byte = next;
+                input.affinity = Affinity::Downstream;
+                input.blink_timer = 0.;
             }
         }
     }
@@ -391,8 +398,8 @@ fn position_cursor(
             continue;
         };
         let layout = block.buffer();
-        let rect = Cursor::from_byte_index(layout, input.cursor_byte, Affinity::Downstream)
-            .geometry(layout, 1.);
+        let rect =
+            Cursor::from_byte_index(layout, input.cursor_byte, input.affinity).geometry(layout, 1.);
         let scale = node.inverse_scale_factor();
         let left = Val::Px(rect.x0 as f32 * scale);
         let top = Val::Px(rect.y0 as f32 * scale);
@@ -430,4 +437,61 @@ fn moving_caret_keeps_text_in_one_measured_leaf() {
         schedule.run(&mut world);
         assert_eq!(world.get::<Text>(text).unwrap().0, "中🙂ab\n");
     }
+}
+
+fn cursor_at_click(
+    layout: &parley::Layout<bevy::text::TextBrush>,
+    transform: &UiGlobalTransform,
+    size: Vec2,
+    physical_cursor: Vec2,
+) -> Option<Cursor> {
+    // The text transform already includes the viewport scroll and input padding.
+    let point = transform.try_inverse()?.transform_point2(physical_cursor) + size * 0.5;
+    if point.y >= layout.height() {
+        return Some(Cursor::from_byte_index(
+            layout,
+            usize::MAX,
+            Affinity::Downstream,
+        ));
+    }
+    Some(Cursor::from_point(layout, point.x, point.y.max(0.)))
+}
+
+#[cfg(test)]
+#[test]
+fn clicks_use_scrolled_text_coordinates_and_utf8_boundaries() {
+    let mut fonts = parley::FontContext::new();
+    let data = std::fs::read("assets/font.ttf").unwrap();
+    let families = fonts.collection.register_fonts(data.into(), None);
+    let family = fonts
+        .collection
+        .family_name(families[0].0)
+        .unwrap()
+        .to_owned();
+    let mut context = parley::LayoutContext::new();
+    let text = "abc\n中文ab";
+    let mut builder = context.ranged_builder(&mut fonts, text, 2., true);
+    builder.push_default(parley::StyleProperty::FontFamily(family.as_str().into()));
+    let mut layout = builder.build(text);
+    layout.break_all_lines(None);
+    let size = Vec2::new(layout.width(), layout.height());
+    let origin = Vec2::new(105., -25.);
+    let transform = UiGlobalTransform::from_translation(origin + size * 0.5);
+    for byte in [0, 1, 3, 4, 7, 10, text.len()] {
+        let rect =
+            Cursor::from_byte_index(&layout, byte, Affinity::Downstream).geometry(&layout, 1.);
+        let point = origin + Vec2::new(rect.x0 as f32, (rect.y0 + rect.y1) as f32 / 2.);
+        assert_eq!(
+            cursor_at_click(&layout, &transform, size, point)
+                .unwrap()
+                .index(),
+            byte
+        );
+    }
+    assert_eq!(
+        cursor_at_click(&layout, &transform, size, origin + Vec2::Y * 500.)
+            .unwrap()
+            .index(),
+        text.len()
+    );
 }
