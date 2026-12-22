@@ -39,6 +39,7 @@ pub(super) fn spawn(
     env: &VutEnvironment,
     label: &str,
     shape: &BasicShape,
+    container: bool,
 ) {
     let initial_label = label.to_owned();
     let initial_icon = shape.icon.clone().unwrap_or_default();
@@ -82,6 +83,9 @@ pub(super) fn spawn(
                 ShapeKindDropdownLabel,
                 move |menu| {
                     for &kind in SHAPE_KINDS {
+                        if container && ShapeKind::from_d2(kind).title().is_some() {
+                            continue;
+                        }
                         spawn_dropdown_option(menu, kind_label(kind), move |cmds| {
                             cmds.queue(move |world: &mut World| {
                                 let target = world

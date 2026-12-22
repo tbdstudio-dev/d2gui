@@ -51,9 +51,9 @@ pub(super) fn on_create_shape(
         .map(|c| if c.is_whitespace() { '_' } else { c })
         .collect();
 
-    if clean_id.is_empty() {
+    if clean_id.is_empty() || clean_id.contains('.') {
         if let Ok((mut t, mut n)) = node_queries.p0().single_mut() {
-            t.0 = "Shape ID cannot be empty.".into();
+            t.0 = "Enter a shape ID without dots. Use Parent Container for nesting.".into();
             n.display = Display::Flex;
         }
         return;

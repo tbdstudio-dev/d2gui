@@ -20,10 +20,18 @@ pub(super) fn seg_ends(
 ) -> Option<(Vec2, Vec2)> {
     let (pa, pb) = (a.0.translation.truncate(), b.0.translation.truncate());
     let dir = pb - pa;
-    if 1.0 > dir.length_squared() {
+
+    let (ha, hb) = (a.1.size * 0.5, b.1.size * 0.5);
+    // A connection from a container to a descendant starts on the inner side.
+    if a.1.is_container() && (dir.abs() + hb).cmple(ha).all() {
+        return Some((Vec2::new(pb.x, pa.y + ha.y - 24.), pb + Vec2::Y * hb.y));
+    }
+    if b.1.is_container() && (dir.abs() + ha).cmple(hb).all() {
+        return Some((pa + Vec2::Y * ha.y, Vec2::new(pa.x, pb.y + hb.y - 24.)));
+    }
+    if dir.length_squared() < 1. {
         return None;
     }
-    let (ha, hb) = (a.1.size * 0.5, b.1.size * 0.5);
     let (s, e) = (clip_edge(pa, dir, ha), clip_edge(pb, -dir, hb));
     ((e - s).dot(dir) > 0.0).then_some((s, e))
 }

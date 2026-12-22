@@ -25,6 +25,7 @@ pub enum CanvasAction {
     AddShape { shape: CanvasShape, position: Vec2 },
     Connect(Vec<ArrowNode>),
     Move { id: String, from: Vec2, to: Vec2 },
+    SetParent(Entity, Option<String>),
     PreviewShape(Entity, CanvasShape),
     PreviewArrow(Entity, CanvasArrow),
     Save,
@@ -106,12 +107,9 @@ fn travel(world: &mut World, h: &mut History, redo: bool) {
             Entry::Document(Box::new(current))
         }
         Entry::Move { id, position } => {
-            let mut shapes = world.query::<(&CanvasShape, &mut Transform)>();
-            let Some((_, mut tf)) = shapes.iter_mut(world).find(|(s, _)| s.id == id) else {
+            let Some(previous) = container::move_to(world, &id, position) else {
                 return;
             };
-            let previous = tf.translation.truncate();
-            tf.translation = position.extend(tf.translation.z);
             Entry::Move {
                 id,
                 position: previous,
@@ -138,7 +136,8 @@ impl CanvasAction {
         if h.is_previewing()
             && !matches!(
                 self,
-                PreviewShape(..)
+                SetParent(..)
+                    | PreviewShape(..)
                     | PreviewArrow(..)
                     | Save
                     | Cancel
@@ -154,9 +153,7 @@ impl CanvasAction {
                 if from == to {
                     return;
                 }
-                let mut shapes = world.query::<(&CanvasShape, &mut Transform)>();
-                if let Some((_, mut tf)) = shapes.iter_mut(world).find(|(s, _)| s.id == id) {
-                    tf.translation = to.extend(tf.translation.z);
+                if container::move_to(world, &id, to).is_some() {
                     h.push(Entry::Move { id, position: from });
                 }
             }
@@ -172,13 +169,33 @@ impl CanvasAction {
                     h.push(Entry::Document(old));
                 }
             }
+            SetParent(e, parent) => {
+                let old = h
+                    .preview
+                    .is_none()
+                    .then(|| Box::new(CanvasDocument::capture(world)));
+                if container::reparent(world, e, parent) {
+                    if let Some(old) = old {
+                        h.preview = Some(old);
+                    }
+                    sync_source(world);
+                }
+            }
             PreviewShape(e, shape) => {
+                if world.get::<CanvasShape>(e).is_some_and(|s| {
+                    s.parent_id != shape.parent_id
+                        || (s.is_container() && !matches!(shape.kind, shape::ShapeKind::Basic(_)))
+                }) {
+                    return;
+                }
+
                 if world.get::<CanvasShape>(e).is_none_or(|s| s == &shape) {
                     return;
                 }
                 h.preview
                     .get_or_insert_with(|| Box::new(CanvasDocument::capture(world)));
                 shape::refresh_shape(world, e, shape);
+                container::fit(world);
                 sync_source(world);
             }
             PreviewArrow(e, arrow) => {
@@ -199,6 +216,7 @@ impl CanvasAction {
                     return;
                 }
                 world.flush();
+                container::fit(world);
                 sync_source(world);
                 if *before != CanvasDocument::capture(world) {
                     h.push(Entry::Document(before));
@@ -239,6 +257,7 @@ impl CanvasAction {
                 if world.get::<CanvasShape>(e).is_none() {
                     return false;
                 }
+
                 let mut remove = Vec::new();
                 for (id, arrow) in world.query::<(Entity, &CanvasArrow)>().iter(world) {
                     if arrow.nodes.iter().any(|node| node.entity == e) {
@@ -248,7 +267,7 @@ impl CanvasAction {
                 for id in remove {
                     world.despawn(id);
                 }
-                world.despawn(e);
+                container::delete_and_promote(world, e);
             }
             DeleteArrow(e) => {
                 if world.get::<CanvasArrow>(e).is_none() {

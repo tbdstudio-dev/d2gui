@@ -80,6 +80,7 @@ pub struct OpenShapeEditorEvent(pub Entity);
 pub struct CanvasShape {
     pub id: String,
     pub label: String,
+    pub parent_id: Option<String>,
     pub kind: ShapeKind,
     pub size: Vec2,
 }
@@ -118,12 +119,19 @@ impl CanvasShape {
         Self {
             id,
             label,
+            parent_id: None,
             kind,
             size,
         }
     }
 
+    pub fn is_container(&self) -> bool {
+        matches!(self.kind, ShapeKind::Basic(_)) && self.size != DEFAULT_SHAPE_SIZE
+    }
     fn body_text(&self) -> String {
+        if self.is_container() {
+            return String::new();
+        }
         fn summarize(
             title: &str,
             id: &str,
@@ -198,9 +206,12 @@ fn bring_shape_to_front(
     target: Option<Entity>,
     shapes: &mut Query<(Entity, &mut Transform), With<CanvasShape>>,
 ) {
+    if target.is_some_and(|e| shapes.get(e).is_ok_and(|(_, t)| t.translation.z < 0.)) {
+        return;
+    }
     let mut list: Vec<(Entity, f32)> = shapes
         .iter()
-        .filter(|(e, _)| Some(*e) != target)
+        .filter(|(e, tf)| tf.translation.z >= 0. && Some(*e) != target)
         .map(|(e, tf)| (e, tf.translation.z))
         .collect();
     list.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -379,33 +390,43 @@ fn on_shape_drag_end(
     end: On<PointerDragEnd>,
     mut state: ResMut<super::action::DragState>,
     mut commands: Commands,
-    shapes: Query<(&CanvasShape, &Transform)>,
 ) {
     if let Some((e, from)) = state.0
         && e == end.entity
     {
         state.0 = None;
-        if let Ok((shape, tf)) = shapes.get(e) {
-            commands.queue(super::action::CanvasAction::Move {
-                id: shape.id.clone(),
-                from,
-                to: tf.translation.truncate(),
-            });
-        }
+        // Resolve the final position after the last queued group translation.
+        commands.queue(move |world: &mut World| {
+            if let (Some(shape), Some(tf)) =
+                (world.get::<CanvasShape>(e), world.get::<Transform>(e))
+            {
+                super::action::CanvasAction::Move {
+                    id: shape.id.clone(),
+                    from,
+                    to: tf.translation.truncate(),
+                }
+                .apply(world);
+            }
+        });
     }
 }
 fn on_shape_drag(
     drag: On<PointerDrag>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
-    mut query: Query<&mut Transform, With<CanvasShape>>,
+    query: Query<&CanvasShape>,
+    mut commands: Commands,
 ) {
     if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {
         return;
     }
-    if let Ok(mut transform) = query.get_mut(drag.entity) {
-        transform.translation.x += drag.delta.x;
-        transform.translation.y -= drag.delta.y;
+    if let Ok(s) = query.get(drag.entity) {
+        let id = s.id.clone();
+        let delta = Vec2::new(drag.delta.x, -drag.delta.y);
+        commands.queue(move |world: &mut World| {
+            super::container::translate(world, &id, delta);
+            super::container::fit(world);
+        });
     }
 }
 

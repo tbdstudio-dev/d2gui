@@ -1,6 +1,7 @@
 use super::{
     ArrowNode, CanvasShape,
-    arrow::{ArrowHeadAssets, spawn_canvas_arrow},
+    arrow::{ArrowDirection, ArrowHeadAssets, ArrowStyle, CanvasArrow, spawn_styled_arrow},
+    document::ArrowData,
     shape::{ClassMember, ShapeKind, SqlColumn},
     spawn_draggable_shape,
 };
@@ -9,7 +10,7 @@ use bevy::prelude::*;
 #[derive(Default)]
 pub(crate) struct ParsedGraph {
     shapes: Vec<CanvasShape>,
-    arrows: Vec<(Vec<String>, Option<String>)>,
+    arrows: Vec<ArrowData>,
 }
 
 // Split at one nesting level, keeping quoted types and constraint blocks intact.
@@ -102,7 +103,22 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
         },
         ShapeKind::from_d2(&kind),
     );
-    if !matches!(shape.kind, ShapeKind::Basic(_)) {
+    if let ShapeKind::Basic(b) = &mut shape.kind {
+        for (key, v) in entries {
+            let v = value(v);
+            match key {
+                "icon" => b.icon = Some(v),
+                "style.fill" => b.style.fill = Some(v),
+                "style.stroke" => b.style.stroke = Some(v),
+                "style.stroke-width" => b.style.stroke_width = v.parse().ok(),
+                "style.stroke-dash" => b.style.stroke_dash = v.parse().ok(),
+                "style.border-radius" => b.style.border_radius = v.parse().ok(),
+                "style.shadow" => b.style.shadow = v == "true",
+                "style.3d" => b.style.three_d = v == "true",
+                _ => {}
+            }
+        }
+    } else {
         for (key, rhs) in entries {
             if key == "shape" || key.starts_with("style.") || key == "icon" {
                 continue;
@@ -131,49 +147,147 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
     shape
 }
 
-pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
-    let mut graph = ParsedGraph::default();
-    for line in statements(d2_code) {
-        let (head, label) = line.split_once(':').unwrap_or((&line, ""));
-        let head = head.trim();
-        if head.contains("->") {
-            let ids: Vec<String> = block(head)
-                .0
-                .split("->")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if ids.len() < 2 {
+// Resolve source paths separately from the stable, globally unique canvas IDs.
+#[derive(Default)]
+struct Parser {
+    graph: ParsedGraph,
+    paths: std::collections::HashMap<String, usize>,
+}
+impl Parser {
+    fn ensure(&mut self, path: &str) -> Option<usize> {
+        if let Some(&i) = self.paths.get(path) {
+            return Some(i);
+        }
+        let (parent, name) = match path.rsplit_once('.') {
+            Some((prefix, name)) => {
+                let i = self.ensure(prefix)?;
+                let s = &self.graph.shapes[i];
+                if !matches!(s.kind, ShapeKind::Basic(_)) {
+                    return None;
+                }
+                (Some(s.id.clone()), name)
+            }
+            None => (None, path),
+        };
+        if name.is_empty() {
+            return None;
+        }
+        let mut id = name.to_string();
+        let mut suffix = 2;
+        while self.graph.shapes.iter().any(|s| s.id == id) {
+            id = format!("{name}_{suffix}");
+            suffix += 1;
+        }
+        let mut shape = CanvasShape::new(id, name.into(), default());
+        shape.parent_id = parent;
+        let i = self.graph.shapes.len();
+        self.graph.shapes.push(shape);
+        self.paths.insert(path.into(), i);
+        Some(i)
+    }
+    fn scope(&mut self, scope: &str, body: &str) -> Option<()> {
+        for line in statements(body) {
+            // Colons inside the style block of an unlabelled edge are not labels.
+            let (start, _) = block(&line);
+            let (head, rhs) = if start.contains(':') {
+                line.split_once(':')?
+            } else {
+                (line.as_str(), "")
+            };
+            let head = head.trim();
+            if matches!(
+                head,
+                "" | "direction"
+                    | "vars"
+                    | "shape"
+                    | "icon"
+                    | "label"
+                    | "style"
+                    | "tooltip"
+                    | "link"
+                    | "width"
+                    | "height"
+            ) || head.starts_with("style.")
+            {
                 continue;
             }
-            for id in &ids {
-                if !graph.shapes.iter().any(|s| s.id == *id) {
-                    graph.shapes.push(CanvasShape::new(
-                        id.clone(),
-                        id.clone(),
-                        ShapeKind::default(),
-                    ));
+            if let Some(sep) = ["<->", "->", "<-", "--"]
+                .into_iter()
+                .find(|sep| head.contains(sep))
+            {
+                let mut shape_ids = Vec::new();
+                for part in block(head).0.split(sep) {
+                    let mut base = scope;
+                    let mut key = part.trim();
+                    while let Some(rest) = key.strip_prefix("_.") {
+                        base = base.rsplit_once('.').map_or("", |(p, _)| p);
+                        key = rest;
+                    }
+                    let path = if base.is_empty() {
+                        key.to_owned()
+                    } else {
+                        format!("{base}.{key}")
+                    };
+                    let i = self.ensure(&path)?;
+                    shape_ids.push(self.graph.shapes[i].id.clone());
                 }
+                let (label, attrs) = block(rhs);
+                let label = value(label);
+                let mut style = ArrowStyle::default();
+                for attr in statements(if rhs.is_empty() { block(head).1 } else { attrs }) {
+                    if let Some((k, v)) = attr.split_once(':') {
+                        let v = value(v);
+                        match k.trim() {
+                            "style.stroke" => style.stroke = Some(v),
+                            "style.stroke-width" => style.stroke_width = v.parse().ok(),
+                            "style.animated" => style.animated = v == "true",
+                            _ => {}
+                        }
+                    }
+                }
+                self.graph.arrows.push(ArrowData {
+                    shape_ids,
+                    label: (!label.is_empty()).then_some(label),
+                    direction: ArrowDirection::from_d2_str(sep),
+                    style,
+                });
+                continue;
             }
-            let label = value(block(label).0);
-            graph
-                .arrows
-                .push((ids, (!label.is_empty()).then_some(label)));
-        } else if line.contains(':')
-            && !matches!(head, "" | "direction" | "vars")
-            && !head.contains('.')
-            && !head.contains("<-")
-            && !head.contains("--")
-        {
-            let shape = parse_shape(head, label);
-            if let Some(existing) = graph.shapes.iter_mut().find(|s| s.id == head) {
-                *existing = shape;
+            if !line.contains(':') && scope.is_empty() {
+                continue;
+            }
+            let path = if scope.is_empty() {
+                head.to_owned()
             } else {
-                graph.shapes.push(shape);
+                format!("{scope}.{head}")
+            };
+            let i = self.ensure(&path)?;
+            let current = &self.graph.shapes[i];
+            let mut shape = parse_shape(head.rsplit('.').next()?, rhs);
+            shape.id = current.id.clone();
+            shape.parent_id = current.parent_id.clone();
+            let nested = matches!(shape.kind, ShapeKind::Basic(_));
+            if !nested
+                && self
+                    .graph
+                    .shapes
+                    .iter()
+                    .any(|s| s.parent_id.as_ref() == Some(&shape.id))
+            {
+                return None;
+            }
+            self.graph.shapes[i] = shape;
+            if nested {
+                self.scope(&path, block(rhs).1)?;
             }
         }
+        Some(())
     }
+}
+pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
+    let mut parser = Parser::default();
+    parser.scope("", d2_code)?;
+    let graph = parser.graph;
     (!graph.shapes.is_empty()).then_some(graph)
 }
 
@@ -183,9 +297,14 @@ pub(crate) fn spawn_import(
     graph: ParsedGraph,
 ) {
     let ParsedGraph {
-        shapes,
+        mut shapes,
         arrows: parsed_arrows,
     } = graph;
+    let positions = if shapes.iter().any(|s| s.parent_id.is_some()) {
+        super::container::initial_positions(&mut shapes)
+    } else {
+        default()
+    };
     let mut left = -(shapes.iter().map(|s| s.size.x).sum::<f32>()
         + 35. * shapes.len().saturating_sub(1) as f32)
         * 0.5;
@@ -196,12 +315,21 @@ pub(crate) fn spawn_import(
         let y = if idx % 2 == 0 { 20. } else { -20. };
         let z = (idx + 1) as f32 * 10.;
         let id = shape.id.clone();
-        let ent = spawn_draggable_shape(commands, Vec2::new(x, y), shape);
-        commands.entity(ent).insert(Transform::from_xyz(x, y, z));
+        let pos = positions.get(&id).copied().unwrap_or(Vec2::new(x, y));
+        let ent = spawn_draggable_shape(commands, pos, shape);
+        commands
+            .entity(ent)
+            .insert(Transform::from_translation(pos.extend(z)));
         id_to_entity.push((id, ent));
     }
 
-    for (ids, label_opt) in parsed_arrows {
+    for ArrowData {
+        shape_ids: ids,
+        label,
+        direction,
+        style,
+    } in parsed_arrows
+    {
         let nodes: Vec<ArrowNode> = ids
             .into_iter()
             .filter_map(|id| {
@@ -215,7 +343,16 @@ pub(crate) fn spawn_import(
             })
             .collect();
         if nodes.len() >= 2 {
-            spawn_canvas_arrow(commands, arrow_assets, nodes, label_opt);
+            spawn_styled_arrow(
+                commands,
+                arrow_assets,
+                CanvasArrow {
+                    nodes,
+                    label,
+                    direction,
+                    style,
+                },
+            );
         }
     }
 }

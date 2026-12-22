@@ -241,10 +241,11 @@ pub fn detect_arrow_click(
 
     // Shapes handle their own clicks and drags, even when an edge runs behind them.
     if shapes.iter().any(|(tf, sh)| {
-        (cursor - tf.translation.truncate())
-            .abs()
-            .cmple(sh.size * 0.5)
-            .all()
+        !sh.is_container()
+            && (cursor - tf.translation.truncate())
+                .abs()
+                .cmple(sh.size * 0.5)
+                .all()
     }) {
         return;
     }

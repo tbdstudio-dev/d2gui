@@ -33,6 +33,24 @@ pub(super) fn on_open_shape_editor(
 
     let env = VutEnvironment::default();
 
+    let mut choices = crate::canvas::container::eligible(shape, shapes.iter())
+        .into_iter()
+        .map(|s| {
+            let label = if s.label == s.id || s.label.trim().is_empty() {
+                s.id.clone()
+            } else {
+                format!("{} ({})", s.label, s.id)
+            };
+            (Some(s.id.clone()), label)
+        })
+        .collect::<Vec<_>>();
+    choices.sort_by(|a, b| a.1.cmp(&b.1));
+    choices.insert(0, (None, "None".to_owned()));
+    let selected = choices
+        .iter()
+        .find(|(key, _)| key == &shape.parent_id)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| "None".into());
     let specialized = shape.kind.title();
     let win_w = if specialized.is_some() {
         window_q
@@ -81,8 +99,13 @@ pub(super) fn on_open_shape_editor(
                 &env,
                 &format!("Edit {} · {}", specialized.unwrap_or("Shape"), shape.id),
             );
+            if choices.len() > 1 {
+                parent_dropdown(win, &env, shape_ent, choices, selected);
+            }
             match &shape.kind {
-                ShapeKind::Basic(b) => super::basic::spawn(win, &env, &shape.label, b),
+                ShapeKind::Basic(b) => {
+                    super::basic::spawn(win, &env, &shape.label, b, shape.is_container())
+                }
                 ShapeKind::Class(c) => super::class::spawn(win, &env, &shape.label, c, max_win_h),
                 ShapeKind::SqlTable(t) => {
                     super::sql_table::spawn(win, &env, &shape.label, t, max_win_h)
@@ -189,4 +212,48 @@ fn spawn_editor_footer(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
                     .spawn(right, env);
             });
     });
+}
+
+#[derive(Component)]
+struct ParentLabel;
+
+fn parent_dropdown(
+    win: &mut ChildSpawnerCommands,
+    env: &VutEnvironment,
+    entity: Entity,
+    choices: Vec<(Option<String>, String)>,
+    selected: String,
+) {
+    use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
+    use vut::BodyText;
+    BodyText::muted("Parent Container").spawn(win, env);
+    spawn_dropdown(
+        win,
+        env,
+        selected,
+        360.,
+        360.,
+        Some(210.),
+        ParentLabel,
+        move |menu| {
+            for (key, label) in choices {
+                let caption = label.clone();
+                spawn_dropdown_option(menu, &label, move |cmds| {
+                    cmds.queue(crate::canvas::action::CanvasAction::SetParent(
+                        entity,
+                        key.clone(),
+                    ));
+                    let caption = caption.clone();
+                    cmds.queue(move |world: &mut World| {
+                        if let Ok(mut text) = world
+                            .query_filtered::<&mut Text, With<ParentLabel>>()
+                            .single_mut(world)
+                        {
+                            text.0 = caption;
+                        }
+                    });
+                });
+            }
+        },
+    );
 }

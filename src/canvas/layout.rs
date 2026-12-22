@@ -42,6 +42,7 @@ pub(super) fn restore(mut commands: Commands, mut shapes: Query<(&CanvasShape, &
     let layout = saved.as_deref().map(Layout::decode).unwrap_or_default();
     layout.apply(&mut shapes);
     commands.insert_resource(layout);
+    commands.queue(super::container::fit);
 }
 
 pub(super) fn save(

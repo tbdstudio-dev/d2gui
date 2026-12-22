@@ -95,7 +95,8 @@ fn queued_actions_and_import_are_atomic() {
     assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
     Undo.apply(&mut w);
     check_arrow(&mut w, &["a", "b", "c"]);
-    assert!(import::parse("a -- b").is_none());
+    assert!(import::parse("a -- ").is_none());
+    assert!(import::parse("a -- b").is_some());
     check_arrow(&mut w, &["a", "b", "c"]);
     Undo.apply(&mut w);
     assert_eq!(
@@ -316,4 +317,124 @@ my_table: {
     assert_eq!(reloaded.get::<CanvasShape>(a), Some(&class));
     assert_eq!(reloaded.get::<CanvasShape>(b), Some(&table));
     check_arrow(&mut reloaded, &["MyClass", "my_table"]);
+}
+
+fn bounds(w: &mut World, key: &str) -> (Vec2, Vec2) {
+    let (e, pos) = shape(w, key);
+    (pos, w.get::<CanvasShape>(e).unwrap().size)
+}
+#[test]
+fn container_membership_and_drag_are_reversible() {
+    let mut w = setup();
+    Import(import::parse("net: Network\napi: API\ndb: Database\napi -> db").unwrap()).apply(&mut w);
+    let before = CanvasDocument::capture(&mut w);
+    let (api, _) = shape(&mut w, "api");
+    SetParent(api, Some("net".into())).apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("net.api -> db"));
+    Cancel.apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w).shapes, before.shapes);
+    for key in ["api", "db"] {
+        SetParent(shape(&mut w, key).0, Some("net".into())).apply(&mut w);
+        Save.apply(&mut w);
+    }
+    let (from, size) = bounds(&mut w, "net");
+    let (_, a) = shape(&mut w, "api");
+    let (_, b) = shape(&mut w, "db");
+    assert!(size.x > 260. && a.x < b.x);
+    let delta = Vec2::new(107., -82.);
+    Move {
+        id: "net".into(),
+        from,
+        to: from + delta,
+    }
+    .apply(&mut w);
+    assert_eq!(shape(&mut w, "api").1, a + delta);
+    assert_eq!(shape(&mut w, "db").1, b + delta);
+    Undo.apply(&mut w);
+    assert_eq!(shape(&mut w, "api").1, a);
+    Move {
+        id: "api".into(),
+        from: a,
+        to: a - Vec2::X * 90.,
+    }
+    .apply(&mut w);
+    assert!(bounds(&mut w, "net").1.x > size.x);
+    Undo.apply(&mut w);
+    assert_eq!(bounds(&mut w, "net"), (from, size));
+    SetParent(shape(&mut w, "db").0, None).apply(&mut w);
+    Save.apply(&mut w);
+    assert!(bounds(&mut w, "net").1.x < size.x);
+    SetParent(shape(&mut w, "api").0, None).apply(&mut w);
+    Save.apply(&mut w);
+    assert_eq!(bounds(&mut w, "net").1, shape::DEFAULT_SHAPE_SIZE);
+    Undo.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("net.api -> db"));
+    Redo.apply(&mut w);
+    check_arrow(&mut w, &["api", "db"]);
+}
+
+#[test]
+fn nested_import_prevents_cycles_and_promotes_children_on_delete() {
+    let mut w = setup();
+    Import(import::parse("outer: {inner: {api: {shape: class; f(): bool}; db: {shape: sql-table; id: int}; api -> db}}\nclient -> outer.inner.api\nouter.inner -> client").unwrap()).apply(&mut w);
+    let code = w.resource::<D2SourceState>().code.clone();
+    assert!(code.contains("outer.inner.api -> outer.inner.db"), "{code}");
+    let (outer, _) = shape(&mut w, "outer");
+    let (inner, _) = shape(&mut w, "inner");
+    let (client, _) = shape(&mut w, "client");
+    SetParent(outer, Some("inner".into())).apply(&mut w);
+    SetParent(client, Some("db".into())).apply(&mut w);
+    SetParent(client, Some("api".into())).apply(&mut w);
+    assert!(!w.resource::<History>().is_previewing());
+    assert!(
+        w.get::<Transform>(outer).unwrap().translation.z
+            < w.get::<Transform>(inner).unwrap().translation.z
+    );
+    DeleteShape(inner).apply(&mut w);
+    let promoted = w.resource::<D2SourceState>().code.clone();
+    assert!(promoted.contains("outer.api -> outer.db"));
+    assert!(promoted.contains("client -> outer.api"));
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 2);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    let mut fresh = setup();
+    Import(import::parse(&code).unwrap()).apply(&mut fresh);
+    assert_eq!(fresh.query::<&CanvasArrow>().iter(&fresh).count(), 3);
+    assert!(
+        fresh
+            .resource::<D2SourceState>()
+            .code
+            .contains("client -> outer.inner.api")
+    );
+}
+
+#[test]
+fn paths_with_repeated_local_ids_remain_distinct() {
+    let mut w = setup();
+    Import(import::parse("one: {api: First}\ntwo: {api: Second}\none.api -> two.api").unwrap())
+        .apply(&mut w);
+    let arrow = w.query::<&CanvasArrow>().single(&w).unwrap();
+    for (node, expected) in arrow.nodes.iter().zip(["First", "Second"]) {
+        assert_eq!(w.get::<CanvasShape>(node.entity).unwrap().label, expected);
+    }
+}
+
+#[test]
+fn detaching_avoids_neighbors_and_keeps_edge_style() {
+    let mut w = setup();
+    Import(
+        import::parse("net: {api: API}\nother: Other\nnet.api <-> other {style.stroke-width: 4}")
+            .unwrap(),
+    )
+    .apply(&mut w);
+    SetParent(shape(&mut w, "api").0, None).apply(&mut w);
+    Save.apply(&mut w);
+    let (a, size) = bounds(&mut w, "api");
+    let (b, other) = bounds(&mut w, "other");
+    assert!(!(a - b).abs().cmplt((size + other) * 0.5).all());
+    let code = &w.resource::<D2SourceState>().code;
+    assert!(
+        code.contains("api <-> other {") && code.contains("style.stroke-width: 4"),
+        "{code}"
+    );
 }
