@@ -52,6 +52,7 @@ pub struct ArrowEditorPlugin;
 impl Plugin for ArrowEditorPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_open_arrow_editor)
+            .add_observer(ui::choose_arrow)
             .add_observer(on_save_arrow_editor)
             .add_observer(on_cancel_arrow_editor)
             .add_observer(on_delete_arrow_editor)

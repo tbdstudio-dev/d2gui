@@ -210,6 +210,9 @@ pub(super) fn spawn_styled_arrow(
     arrow_ent
 }
 
+#[derive(Event)]
+pub(crate) struct ChooseArrowEvent(pub Vec<Entity>);
+
 pub fn detect_arrow_click(
     buttons: Res<ButtonInput<MouseButton>>,
     mode: Res<CanvasToolMode>,
@@ -236,29 +239,108 @@ pub fn detect_arrow_click(
         return;
     };
 
-    for (entity, arrow) in &arrows {
-        let mut loop_idx = 0usize;
+    // Shapes handle their own clicks and drags, even when an edge runs behind them.
+    if shapes.iter().any(|(tf, sh)| {
+        (cursor - tf.translation.truncate())
+            .abs()
+            .cmple(sh.size * 0.5)
+            .all()
+    }) {
+        return;
+    }
+    let hits = arrows_at(cursor, arrows.iter(), &shapes);
+    match hits.as_slice() {
+        [] => {}
+        [entity] => commands.trigger(OpenArrowEditorEvent(*entity)),
+        _ => commands.trigger(ChooseArrowEvent(hits)),
+    }
+}
+
+fn arrows_at<'a>(
+    cursor: Vec2,
+    arrows: impl Iterator<Item = (Entity, &'a CanvasArrow)>,
+    shapes: &Query<(&Transform, &CanvasShape)>,
+) -> Vec<Entity> {
+    const HIT_RADIUS: f32 = 8.;
+    let mut hits = Vec::new();
+    for (entity, arrow) in arrows {
+        let mut nearest = f32::INFINITY;
+        let mut loop_idx = 0;
         for pair in arrow.nodes.windows(2) {
-            let hit = if pair[0].entity == pair[1].entity {
-                shapes.get(pair[0].entity).ok().is_some_and(|(tf, sh)| {
-                    let pts = self_loop_pts(tf, sh, loop_idx);
+            let (a, b) = (pair[0].entity, pair[1].entity);
+            if a == b {
+                if let Ok((tf, sh)) = shapes.get(a) {
+                    for seg in self_loop_pts(tf, sh, loop_idx).windows(2) {
+                        nearest = nearest.min(dist_to_seg(cursor, seg[0], seg[1]));
+                    }
                     loop_idx += 1;
-                    pts.windows(2)
-                        .any(|s| 8.0 >= dist_to_seg(cursor, s[0], s[1]))
-                })
+                }
             } else {
                 loop_idx = 0;
-                match (shapes.get(pair[0].entity), shapes.get(pair[1].entity)) {
-                    (Ok(a), Ok(b)) => {
-                        seg_ends(a, b).is_some_and(|(s, e)| 8.0 >= dist_to_seg(cursor, s, e))
-                    }
-                    _ => false,
+                if let (Ok(start), Ok(end)) = (shapes.get(a), shapes.get(b))
+                    && let Some((s, e)) = seg_ends(start, end)
+                {
+                    nearest = nearest.min(dist_to_seg(cursor, s, e));
                 }
-            };
-            if hit {
-                commands.trigger(OpenArrowEditorEvent(entity));
-                return;
             }
         }
+        // A chain can pass through the same point more than once.
+        if nearest <= HIT_RADIUS {
+            hits.push((nearest, entity));
+        }
     }
+    hits.sort_by(|(d, a), (e, b)| d.total_cmp(e).then(a.cmp(b)));
+    hits.into_iter().map(|(_, entity)| entity).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn overlapping_chains_are_pickable_once_each() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    let mut node = |id: &str, x: f32| {
+        let entity = world
+            .spawn((
+                CanvasShape::new(id.into(), id.into(), default()),
+                Transform::from_xyz(x, 0., 0.),
+            ))
+            .id();
+        ArrowNode {
+            entity,
+            shape_id: id.into(),
+        }
+    };
+    let a = node("a", -150.);
+    let b = node("b", 150.);
+    let mut arrow = |nodes| {
+        world
+            .spawn(CanvasArrow {
+                nodes,
+                label: None,
+                direction: default(),
+                style: default(),
+            })
+            .id()
+    };
+    let simple = arrow(vec![a.clone(), b.clone()]);
+    let folded = arrow(vec![a.clone(), b, a]);
+    world
+        .run_system_once(
+            move |arrows: Query<(Entity, &CanvasArrow)>,
+                  shapes: Query<(&Transform, &CanvasShape)>| {
+                let hits = arrows_at(Vec2::ZERO, arrows.iter(), &shapes);
+                assert_eq!(hits.len(), 2);
+                assert!(hits.contains(&simple) && hits.contains(&folded));
+                assert!(arrows_at(Vec2::new(0., 20.), arrows.iter(), &shapes).is_empty());
+                assert_eq!(
+                    arrows_at(
+                        Vec2::ZERO,
+                        arrows.iter().filter(|(e, _)| *e == simple),
+                        &shapes
+                    ),
+                    vec![simple]
+                );
+            },
+        )
+        .unwrap();
 }

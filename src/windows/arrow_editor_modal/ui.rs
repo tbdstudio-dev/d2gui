@@ -14,7 +14,7 @@ use super::{
     format_chain_preview,
 };
 use crate::canvas::arrow::ArrowDirection;
-use crate::canvas::{CanvasArrow, OpenArrowEditorEvent};
+use crate::canvas::{CanvasArrow, CanvasShape, OpenArrowEditorEvent};
 use crate::ime_input::spawn_ime_input;
 use crate::ui::UiRootEntity;
 use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
@@ -357,4 +357,97 @@ fn spawn_editor_footer(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
                     .spawn(right, env);
             });
     });
+}
+
+pub(super) fn choose_arrow(
+    event: On<crate::canvas::arrow::ChooseArrowEvent>,
+    mut commands: Commands,
+    root: Res<UiRootEntity>,
+    arrows: Query<&CanvasArrow>,
+    shapes: Query<&CanvasShape>,
+) {
+    let env = VutEnvironment::default();
+    let mut panel = commands.spawn((
+        crate::windows::BlockingModal,
+        ChildOf(root.0),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(64.),
+            left: Val::Percent(50.),
+            width: Val::Px(420.),
+            max_width: Val::Percent(94.),
+            max_height: Val::Percent(75.),
+            padding: UiRect::all(Val::Px(16.)),
+            border_radius: BorderRadius::all(Val::Px(12.)),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(10.),
+            ..default()
+        },
+        UiTransform::from_translation(Val2::percent(-50., 0.)),
+        ThemedStyle::glass(3),
+        GlassSurface::frosted(3),
+        ZIndex(300),
+    ));
+    let id = panel.id();
+    panel.with_children(|win| {
+        BodyText::muted("Choose a connection").spawn(win, &env);
+        win.spawn((
+            ArrowEditorScrollBody,
+            ScrollPosition::default(),
+            Node {
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                row_gap: Val::Px(8.),
+                ..default()
+            },
+        ))
+        .with_children(|list| {
+            for (index, &entity) in event.0.iter().enumerate() {
+                let Ok(arrow) = arrows.get(entity) else {
+                    continue;
+                };
+                let chain = arrow
+                    .nodes
+                    .iter()
+                    .map(|node| {
+                        let label = shapes
+                            .get(node.entity)
+                            .ok()
+                            .map(|shape| shape.label.as_str());
+                        node_caption(&node.shape_id, label)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(&format!("  {}  ", arrow.direction.as_d2_str()));
+                let mut text = format!("{}. {}", index + 1, chain);
+                if let Some(label) = arrow.label.as_deref().filter(|s| !s.is_empty()) {
+                    text.push_str("  ·  ");
+                    text.push_str(label);
+                }
+                UiButton::outline(text)
+                    .on_click(move |cmds| {
+                        safe_despawn(cmds, id);
+                        cmds.trigger(OpenArrowEditorEvent(entity));
+                    })
+                    .spawn(list, &env);
+            }
+        });
+        UiButton::ghost("Cancel")
+            .on_click(move |cmds| safe_despawn(cmds, id))
+            .spawn(win, &env);
+    });
+}
+
+fn node_caption(id: &str, label: Option<&str>) -> String {
+    match label.map(str::trim) {
+        Some(name) if !name.is_empty() && name != id => format!("{id} ({name})"),
+        _ => id.to_owned(),
+    }
+}
+
+#[test]
+fn connection_picker_shows_distinct_shape_labels() {
+    assert_eq!(node_caption("x7q", Some(" API ")), "x7q (API)");
+    for label in [None, Some(" "), Some("x7q")] {
+        assert_eq!(node_caption("x7q", label), "x7q");
+    }
 }
