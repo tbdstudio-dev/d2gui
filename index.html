@@ -54,9 +54,21 @@
         return imeEl ? imeEl.value : "";
       };
 
-      window.readImeCursorPos = function () {
-        return imeEl ? Array.from(imeEl.value.slice(0, imeEl.selectionStart ?? imeEl.value.length)).length : 0;
+      // The active end can precede the anchor when selecting backwards.
+      window.readImeOffset = function (anchor) {
+        const backward = imeEl.selectionDirection === "backward";
+        const { selectionStart, selectionEnd } = imeEl;
+        if (anchor) return backward ? selectionEnd : selectionStart;
+        return backward ? selectionStart : selectionEnd;
       };
+      imeEl.addEventListener("keydown", (event) => {
+        if (!event.isComposing && event.code === "KeyA" &&
+            (event.altKey || event.ctrlKey || event.metaKey) && !event.shiftKey &&
+            !(event.ctrlKey && event.altKey && event.getModifierState("AltGraph"))) {
+          event.preventDefault();
+          imeEl.select();
+        }
+      });
       let allowEnter = false;
       imeEl.addEventListener("beforeinput", (event) => {
         if (!allowEnter && !event.isComposing &&
@@ -64,12 +76,13 @@
           event.preventDefault();
         }
       });
-      window.focusImeInput = function (initial, offset, multiline = false) {
+      window.focusImeInput = function (initial, anchor, focus, multiline = false) {
         allowEnter = multiline;
         if (!imeEl) return;
         if (imeEl.value !== initial) imeEl.value = initial;
         imeEl.focus();
-        imeEl.setSelectionRange(offset, offset);
+        imeEl.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus),
+          focus < anchor ? "backward" : "forward");
       };
     })();
 

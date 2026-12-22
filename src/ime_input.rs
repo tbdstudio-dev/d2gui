@@ -1,7 +1,7 @@
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use bevy::prelude::*;
-use bevy::text::{ComputedTextBlock, FontSize};
-use parley::layout::{Affinity, Cursor};
+use bevy::text::{ComputedTextBlock, FontSize, TextCursorStyle, TextLayoutInfo, TextReadWriteMode};
+use parley::layout::{Affinity, Cursor, Selection};
 
 #[cfg(target_arch = "wasm32")]
 mod ime_bridge {
@@ -12,21 +12,27 @@ mod ime_bridge {
         #[wasm_bindgen(js_name = readImeText)]
         pub fn read_ime_text() -> String;
 
-        #[wasm_bindgen(js_name = readImeCursorPos)]
-        pub fn read_ime_cursor_pos() -> usize;
+        #[wasm_bindgen(js_name = readImeOffset)]
+        pub fn read_ime_offset(anchor: bool) -> usize;
 
         #[wasm_bindgen(js_name = focusImeInput, catch)]
         pub fn focus_ime_input(
             initial: &str,
-            offset: usize,
+            anchor: usize,
+            focus: usize,
             allow_enter: bool,
         ) -> Result<(), JsValue>;
     }
 
-    pub fn notify_js_focus(initial: &str, byte: usize, allow_enter: bool) {
-        // DOM selection offsets count UTF-16 code units.
-        let offset = initial[..byte].encode_utf16().count();
-        let _ = focus_ime_input(initial, offset, allow_enter);
+    pub fn notify_js_focus(input: &super::ImeInputBox) {
+        let offset = |byte| {
+            input.value[..input.value.floor_char_boundary(byte)]
+                .encode_utf16()
+                .count()
+        };
+        let focus = offset(input.cursor_byte);
+        let anchor = input.selection_anchor.map(offset).unwrap_or(focus);
+        let _ = focus_ime_input(&input.value, anchor, focus, input.allow_enter);
     }
 }
 
@@ -55,7 +61,7 @@ impl Plugin for ImeInputPlugin {
             )
             .add_systems(
                 PostUpdate,
-                position_cursor.after(bevy::ui::UiSystems::PostLayout),
+                (position_cursor, highlight_selection).after(bevy::ui::UiSystems::PostLayout),
             );
     }
 }
@@ -67,6 +73,7 @@ pub struct ImeInputBox {
     pub text_entity: Entity,
     pub cursor_entity: Entity,
     pub cursor_byte: usize,
+    pub selection_anchor: Option<usize>,
     pub allow_enter: bool,
     affinity: Affinity,
     pub value: String,
@@ -131,6 +138,11 @@ pub(crate) fn spawn_ime_input_with_options(
                     text_entity = line
                         .spawn((
                             ImeInputText,
+                            TextReadWriteMode::ReadOnly,
+                            TextCursorStyle {
+                                unfocused_selection_color: Color::srgba(0.16, 0.49, 0.95, 0.58),
+                                ..default()
+                            },
                             Node {
                                 width: Val::Percent(100.),
                                 min_width: Val::ZERO,
@@ -173,6 +185,7 @@ pub(crate) fn spawn_ime_input_with_options(
         text_entity,
         cursor_entity,
         cursor_byte: initial.len(),
+        selection_anchor: None,
         allow_enter: options.allow_enter,
         affinity: Affinity::Downstream,
         value: initial,
@@ -185,6 +198,8 @@ pub(crate) fn spawn_ime_input_with_options(
 /// 1. 透過滑鼠左鍵座標判定是否點在任何 ImeInputBox 內（不受 SubWindow 遮擋影響，並防下拉選單穿透）
 fn handle_mouse_focus_click(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut drag: Local<Option<(Entity, usize, Vec2)>>,
     windows: Query<&Window>,
     dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     box_q: Query<
@@ -201,14 +216,18 @@ fn handle_mouse_focus_click(
     texts: Query<(&ComputedTextBlock, &ComputedNode, &UiGlobalTransform), With<ImeInputText>>,
     mut active_focus: ResMut<ActiveImeFocus>,
 ) {
-    if !mouse_buttons.just_pressed(MouseButton::Left) {
+    let pressed = mouse_buttons.just_pressed(MouseButton::Left);
+    if pressed {
+        *drag = None;
+    }
+    if !pressed && drag.is_none() {
         return;
     }
 
     let Ok(window) = windows.single() else {
         return;
     };
-    if is_cursor_over_dropdown(window, &dropdown_q) {
+    if pressed && is_cursor_over_dropdown(window, &dropdown_q) {
         return;
     }
     let Some(cursor_pos) = window.cursor_position() else {
@@ -217,6 +236,24 @@ fn handle_mouse_focus_click(
 
     let scale = window.scale_factor();
     let physical_cursor = cursor_pos * scale;
+    if let Some((entity, anchor, last)) = *drag {
+        if !mouse_buttons.pressed(MouseButton::Left) || active_focus.0 != Some(entity) {
+            *drag = None;
+            return;
+        }
+        if last == physical_cursor {
+            return;
+        }
+        *drag = Some((entity, anchor, physical_cursor));
+        if let Ok(mut input) = inputs.get_mut(entity)
+            && let Ok((block, node, transform)) = texts.get(input.text_entity)
+            && let Some(cursor) =
+                cursor_at_click(block.buffer(), transform, node.size(), physical_cursor)
+        {
+            input.select_to(anchor, cursor);
+        }
+        return;
+    }
     let mut best_hit: Option<(u32, Entity)> = None;
 
     for (entity, computed, transform, stack, clip) in &box_q {
@@ -242,8 +279,13 @@ fn handle_mouse_focus_click(
     else {
         return;
     };
-    input.cursor_byte = input.value.floor_char_boundary(cursor.index());
-    input.affinity = cursor.affinity();
+    let anchor = if input.focused && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        input.selection_anchor.unwrap_or(input.cursor_byte)
+    } else {
+        cursor.index()
+    };
+    input.select_to(anchor, cursor);
+    *drag = Some((entity, anchor, physical_cursor));
 }
 /// 2. 按下 Esc 鍵時解除焦點
 fn unfocus_on_esc(
@@ -297,9 +339,71 @@ fn sync_focus_state(
             input.just_focused = true;
             *border = BorderColor::all(Color::srgb(0.35, 0.65, 1.0));
         } else {
+            input.selection_anchor = None;
             input.just_focused = false;
             *border = BorderColor::all(Color::srgb(0.35, 0.38, 0.45));
         }
+    }
+}
+
+impl ImeInputBox {
+    fn select_to(&mut self, anchor: usize, cursor: Cursor) {
+        let anchor = self.value.floor_char_boundary(anchor);
+        self.cursor_byte = self.value.floor_char_boundary(cursor.index());
+        self.selection_anchor = (anchor != self.cursor_byte).then_some(anchor);
+        self.affinity = cursor.affinity();
+        self.blink_timer = 0.;
+        self.just_focused = true;
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn byte_from_utf16(text: &str, mut units: usize) -> usize {
+    for (byte, ch) in text.char_indices() {
+        if units < ch.len_utf16() {
+            return byte;
+        }
+        units -= ch.len_utf16();
+    }
+    text.len()
+}
+
+// Bevy draws these rectangles behind the glyphs and clips them to the viewport.
+fn highlight_selection(
+    boxes: Query<Ref<ImeInputBox>>,
+    mut texts: Query<(Ref<ComputedTextBlock>, &mut TextLayoutInfo), With<ImeInputText>>,
+) {
+    for input in &boxes {
+        let Ok((block, mut info)) = texts.get_mut(input.text_entity) else {
+            continue;
+        };
+        if !input.focused || input.selection_anchor.is_none() {
+            if !info.selection_rects.is_empty() {
+                info.selection_rects.clear();
+            }
+            continue;
+        }
+        if !input.is_changed() && !block.is_changed() && !info.is_changed() {
+            continue;
+        }
+        let layout = block.buffer();
+        let selection = Selection::new(
+            Cursor::from_byte_index(
+                layout,
+                input.selection_anchor.unwrap(),
+                Affinity::Downstream,
+            ),
+            Cursor::from_byte_index(layout, input.cursor_byte, input.affinity),
+        );
+        info.selection_rects.clear();
+        selection.geometry_with(layout, |r, _| {
+            info.selection_rects.push(Rect::new(
+                r.x0 as f32,
+                r.y0 as f32,
+                r.x1 as f32,
+                r.y1 as f32,
+            ))
+        });
     }
 }
 
@@ -315,21 +419,21 @@ fn sync_ime_text(
             }
             if input.just_focused {
                 input.cursor_byte = input.value.floor_char_boundary(input.cursor_byte);
-                ime_bridge::notify_js_focus(&input.value, input.cursor_byte, input.allow_enter);
+                ime_bridge::notify_js_focus(&input);
                 input.just_focused = false;
                 continue;
             }
 
             let current = ime_bridge::read_ime_text();
-            let pos = ime_bridge::read_ime_cursor_pos();
-            let byte_idx = current
-                .char_indices()
-                .nth(pos)
-                .map(|(i, _)| i)
-                .unwrap_or(current.len());
-
-            if input.cursor_byte != byte_idx || input.value != current {
+            let byte_idx = byte_from_utf16(&current, ime_bridge::read_ime_offset(false));
+            let anchor = byte_from_utf16(&current, ime_bridge::read_ime_offset(true));
+            let selection = (anchor != byte_idx).then_some(anchor);
+            if input.cursor_byte != byte_idx
+                || input.value != current
+                || input.selection_anchor != selection
+            {
                 input.cursor_byte = byte_idx;
+                input.selection_anchor = selection;
                 input.affinity = Affinity::Downstream;
                 input.blink_timer = 0.;
             }
@@ -349,6 +453,7 @@ fn sync_ime_text(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn handle_fallback_typing(
+    keys: Res<ButtonInput<KeyCode>>,
     mut key_events: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut box_q: Query<&mut ImeInputBox>,
     mut text_q: Query<&mut Text, With<ImeInputText>>,
@@ -365,23 +470,38 @@ fn handle_fallback_typing(
                 continue;
             }
             if let Ok(mut text) = text_q.get_mut(input.text_entity) {
+                if ev.key_code == KeyCode::KeyA
+                    && keys.any_pressed([
+                        KeyCode::AltLeft,
+                        KeyCode::AltRight,
+                        KeyCode::ControlLeft,
+                        KeyCode::ControlRight,
+                        KeyCode::SuperLeft,
+                        KeyCode::SuperRight,
+                    ])
+                {
+                    input.selection_anchor = (!input.value.is_empty()).then_some(0);
+                    input.cursor_byte = input.value.len();
+                    continue;
+                }
                 let pos = text.0.floor_char_boundary(input.cursor_byte);
-                let next = match &ev.logical_key {
-                    Key::Enter if input.allow_enter => {
-                        text.0.insert(pos, '\n');
-                        pos + 1
-                    }
+                let anchor = text
+                    .0
+                    .floor_char_boundary(input.selection_anchor.unwrap_or(pos));
+                let mut range = anchor.min(pos)..anchor.max(pos);
+                let replacement = match &ev.logical_key {
+                    Key::Enter if input.allow_enter => "\n",
+                    Key::Backspace | Key::Delete if !range.is_empty() => "",
                     Key::Backspace if pos > 0 => {
-                        let prev = text.0.floor_char_boundary(pos - 1);
-                        text.0.replace_range(prev..pos, "");
-                        prev
+                        range.start = text.0.floor_char_boundary(pos - 1);
+                        ""
                     }
-                    Key::Character(ch) if !ch.chars().all(|c| c.is_control()) => {
-                        text.0.insert_str(pos, ch);
-                        pos + ch.len()
-                    }
+                    Key::Character(ch) if !ch.chars().all(|c| c.is_control()) => ch.as_str(),
                     _ => continue,
                 };
+                let next = range.start + replacement.len();
+                text.0.replace_range(range, replacement);
+                input.selection_anchor = None;
                 input.value.clone_from(&text.0);
                 input.cursor_byte = next;
                 input.affinity = Affinity::Downstream;
@@ -404,11 +524,13 @@ fn update_cursor_blink(
             let timer = (input.blink_timer + time.delta_secs()) % 1.;
             input.bypass_change_detection().blink_timer = timer;
         }
-        visibility.set_if_neq(if input.focused && input.blink_timer < 0.5 {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visibility.set_if_neq(
+            if input.focused && input.selection_anchor.is_none() && input.blink_timer < 0.5 {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        );
     }
 }
 
@@ -535,7 +657,8 @@ fn enter_only_inserts_at_the_caret_when_enabled() {
         keyboard::{Key, KeyboardInput},
     };
     let mut app = App::new();
-    app.add_message::<KeyboardInput>()
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_message::<KeyboardInput>()
         .add_systems(Update, handle_fallback_typing);
     let world = app.world_mut();
     world.commands().spawn_empty().with_children(|parent| {
@@ -569,4 +692,58 @@ fn enter_only_inserts_at_the_caret_when_enabled() {
         .map(|i| i.value.as_str())
         .collect();
     assert_eq!(values, ["中a", "中\na"]);
+}
+
+#[test]
+fn utf16_selection_handles_surrogate_pairs() {
+    let text = "甲🙂b";
+    assert_eq!([0, 1, 3, 4].map(|i| byte_from_utf16(text, i)), [0, 3, 7, 8]);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn alt_a_and_backwards_selection_replace_only_selected_text() {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_message::<KeyboardInput>()
+        .add_systems(Update, handle_fallback_typing);
+    let mut id = Entity::PLACEHOLDER;
+    let world = app.world_mut();
+    world.commands().spawn_empty().with_children(|p| {
+        id = spawn_ime_input(p, "甲🙂b");
+    });
+    world.flush();
+    let mut input = world.get_mut::<ImeInputBox>(id).unwrap();
+    input.selection_anchor = Some(7);
+    input.cursor_byte = 3;
+    let key = |key_code, ch: &str| KeyboardInput {
+        key_code,
+        logical_key: Key::Character(ch.into()),
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    };
+    world.write_message(key(KeyCode::KeyX, "x"));
+    app.update();
+    assert_eq!(app.world().get::<ImeInputBox>(id).unwrap().value, "甲xb");
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::AltLeft);
+    app.world_mut().write_message(key(KeyCode::KeyA, "a"));
+    app.update();
+    let input = app.world().get::<ImeInputBox>(id).unwrap();
+    assert_eq!((input.selection_anchor, input.cursor_byte), (Some(0), 5));
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::AltLeft);
+    app.world_mut().write_message(key(KeyCode::KeyY, "y"));
+    app.update();
+    let input = app.world().get::<ImeInputBox>(id).unwrap();
+    assert_eq!(input.value, "y");
+    assert_eq!(input.selection_anchor, None);
 }

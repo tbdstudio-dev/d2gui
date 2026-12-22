@@ -364,6 +364,7 @@ fn write_source(world: &mut World, code: String) {
     area.blink_timer = 0.;
     area.just_focused = area.focused;
     area.cursor_byte = code.len();
+    area.selection_anchor = None;
     let entity = area.text_entity;
     if let Some(mut text) = world.get_mut::<Text>(entity) {
         text.0 = code;

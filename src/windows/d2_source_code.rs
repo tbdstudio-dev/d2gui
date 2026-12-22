@@ -466,6 +466,7 @@ fn source_editor_reflows_with_window_body() {
         AssetPlugin::default(),
         bevy::text::TextPlugin,
         bevy::ui::UiPlugin,
+        crate::ime_input::ImeInputPlugin,
     ))
     .init_asset::<Image>()
     .init_asset::<TextureAtlasLayout>();
@@ -509,6 +510,7 @@ fn source_editor_reflows_with_window_body() {
         .resource_mut::<Assets<Font>>()
         .add(Font::from_bytes(std::fs::read("assets/font.ttf").unwrap()));
     world.get_mut::<TextFont>(text).unwrap().font = font.into();
+    world.get_mut::<ImeInputBox>(area).unwrap().selection_anchor = Some(0);
     let mut heights = Vec::new();
     for (width, height) in [(500., 360.), (320., 180.), (500., 360.)] {
         let mut body = app.world_mut().get_mut::<Node>(root).unwrap();
@@ -525,6 +527,12 @@ fn source_editor_reflows_with_window_body() {
             .get::<bevy::text::ComputedTextBlock>(text)
             .unwrap()
             .buffer();
+        let highlight = &world
+            .get::<bevy::text::TextLayoutInfo>(text)
+            .unwrap()
+            .selection_rects;
+        assert_eq!(highlight.len(), layout.len());
+        assert!(highlight.iter().all(|r| r.width() > 0. && r.height() > 0.));
         assert!(layout.width() <= measured.size().x + 1.);
         assert!(layout.height() <= measured.size().y + 1.);
         assert_eq!(scroll_metrics(viewport).1 > 0., width == 320.);
