@@ -4,7 +4,7 @@ use bevy::window::PrimaryWindow;
 use vut::widgets::slider::{SliderFill, SliderThumb, SliderValueText};
 use vut::{ColorPickerState, SliderState, ToggleSwitchState};
 
-use super::{ArrowEditorField, ArrowEditorScrollBody, ArrowEditorWindow, sync_d2_code_in_world};
+use super::{ArrowEditorField, ArrowEditorScrollBody, ArrowEditorWindow};
 use crate::canvas::CanvasArrow;
 use crate::ime_input::ImeInputBox;
 
@@ -136,16 +136,15 @@ pub(super) fn sync_editor_to_canvas_arrow(
         Option<&ColorPickerState>,
         Option<&SliderState>,
     )>,
-    mut arrows: Query<&mut CanvasArrow>,
+    arrows: Query<&CanvasArrow>,
 ) {
     let Ok(ed) = ed_q.single() else {
         return;
     };
-    let Ok(mut arrow) = arrows.get_mut(ed.arrow_entity) else {
+    let Ok(before) = arrows.get(ed.arrow_entity) else {
         return;
     };
-
-    let before = arrow.clone();
+    let mut arrow = before.clone();
     let mut stroke_on = false;
     let mut stroke_hex = None;
 
@@ -182,6 +181,9 @@ pub(super) fn sync_editor_to_canvas_arrow(
         || arrow.style != before.style;
 
     if changed {
-        commands.queue(sync_d2_code_in_world);
+        commands.queue(crate::canvas::action::CanvasAction::PreviewArrow(
+            ed.arrow_entity,
+            arrow,
+        ));
     }
 }

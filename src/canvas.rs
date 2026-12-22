@@ -1,3 +1,4 @@
+pub mod action;
 pub mod arrow;
 pub mod direction;
 pub mod import;
@@ -7,17 +8,14 @@ pub mod vars;
 pub use arrow::{ArrowNode, CanvasArrow, OpenArrowEditorEvent};
 pub use direction::{CanvasDirection, D2Direction};
 
-pub use import::{import_d2_code_to_canvas, spawn_initial_canvas};
+pub use import::spawn_initial_canvas;
 pub use shape::{
     CanvasShape, DEFAULT_SHAPE_SIZE, OpenShapeEditorEvent, ShapeAssets, ShapeSpawnCounter,
     spawn_draggable_shape,
 };
 pub use vars::{CanvasVars, D2LayoutEngine, D2Var};
 
-use arrow::{
-    ArrowHeadAssets, detect_arrow_click, setup_arrow_assets, spawn_canvas_arrow,
-    update_and_draw_canvas_arrows,
-};
+use arrow::{detect_arrow_click, setup_arrow_assets, update_and_draw_canvas_arrows};
 use bevy::prelude::*;
 use shape::{detect_shape_click, draw_selected_shape_highlight, setup_shape_assets};
 
@@ -32,7 +30,8 @@ pub struct CanvasPlugin;
 
 impl Plugin for CanvasPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ShapeSpawnCounter>()
+        app.add_plugins(action::ActionPlugin)
+            .init_resource::<ShapeSpawnCounter>()
             .init_resource::<CanvasToolMode>()
             .add_systems(
                 Startup,
@@ -57,7 +56,6 @@ fn finish_arrow_chain_on_esc_or_right_click(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     shape_q: Query<&CanvasShape>,
-    arrow_assets: Res<ArrowHeadAssets>,
 ) {
     let CanvasToolMode::ConnectArrow(ref entities) = *mode else {
         return;
@@ -73,7 +71,7 @@ fn finish_arrow_chain_on_esc_or_right_click(
             })
             .collect();
         if nodes.len() >= 2 {
-            spawn_canvas_arrow(&mut commands, &arrow_assets, nodes, None);
+            commands.queue(action::CanvasAction::Connect(nodes));
         }
         *mode = CanvasToolMode::SelectAndDrag;
     }

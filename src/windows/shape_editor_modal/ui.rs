@@ -16,7 +16,7 @@ use vut_core::{OklchColor, TextRole};
 
 use super::{
     CancelShapeEditorEvent, DeleteShapeEditorEvent, EditorField, SHAPE_KINDS, SaveShapeEditorEvent,
-    ShapeEditorScrollBody, ShapeEditorWindow, ShapeKindDropdownLabel, sync_d2_code_in_world,
+    ShapeEditorScrollBody, ShapeEditorWindow, ShapeKindDropdownLabel,
 };
 
 pub(super) fn on_open_shape_editor(
@@ -37,7 +37,7 @@ pub(super) fn on_open_shape_editor(
     };
 
     let env = VutEnvironment::default();
-    let backup = shape.clone();
+
     let win_w = 420.0_f32;
     let (center_x, top_y, max_win_h) = if let Ok(win) = window_q.single() {
         (
@@ -53,7 +53,6 @@ pub(super) fn on_open_shape_editor(
         root.spawn((
             ShapeEditorWindow {
                 shape_entity: shape_ent,
-                backup,
             },
             Node {
                 position_type: PositionType::Absolute,
@@ -212,9 +211,11 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, shape
                                     .next()
                                     .map(|w| w.shape_entity);
                                 if let Some(ent) = target {
-                                    if let Some(mut sh) = world.get_mut::<CanvasShape>(ent) {
+                                    if let Some(mut sh) = world.get::<CanvasShape>(ent).cloned() {
                                         sh.kind = kind.to_string();
                                         sh.style.sanitize_for_kind(kind);
+                                        crate::canvas::action::CanvasAction::PreviewShape(ent, sh)
+                                            .apply(world);
                                     }
                                 }
                                 if let Some(mut txt) = world
@@ -224,7 +225,6 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, shape
                                 {
                                     txt.0 = kind.to_string();
                                 }
-                                sync_d2_code_in_world(world);
                             });
                         });
                     }

@@ -3,11 +3,9 @@ mod ui;
 
 use bevy::prelude::*;
 
-use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars};
-use crate::ime_input::ImeInputBox;
+use crate::canvas::CanvasArrow;
+use crate::canvas::action::CanvasAction;
 use crate::ui::dropdown::{DropdownPortal, close_all_dropdowns};
-use crate::windows::d2_source_code::graph_to_code::build_d2_source_string;
-use crate::windows::d2_source_code::{D2SourceCodeTextArea, D2SourceState};
 use crate::windows::{BlockingModal, safe_despawn};
 
 use systems::{
@@ -20,7 +18,6 @@ use ui::on_open_arrow_editor;
 #[require(BlockingModal)]
 pub struct ArrowEditorWindow {
     pub arrow_entity: Entity,
-    pub backup: CanvasArrow,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -89,26 +86,22 @@ fn on_save_arrow_editor(
 ) {
     close_all_dropdowns(&mut portal_q, None);
     for win_ent in &ed_q {
+        commands.queue(CanvasAction::Save);
         safe_despawn(&mut commands, win_ent);
     }
-    commands.queue(sync_d2_code_in_world);
 }
 
 fn on_cancel_arrow_editor(
     _trigger: On<CancelArrowEditorEvent>,
     mut commands: Commands,
-    ed_q: Query<(Entity, &ArrowEditorWindow)>,
-    mut arrows: Query<&mut CanvasArrow>,
+    ed_q: Query<Entity, With<ArrowEditorWindow>>,
     mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
     close_all_dropdowns(&mut portal_q, None);
-    for (win_ent, ed) in &ed_q {
-        if let Ok(mut arrow) = arrows.get_mut(ed.arrow_entity) {
-            *arrow = ed.backup.clone();
-        }
+    for win_ent in &ed_q {
+        commands.queue(CanvasAction::Cancel);
         safe_despawn(&mut commands, win_ent);
     }
-    commands.queue(sync_d2_code_in_world);
 }
 
 fn on_delete_arrow_editor(
@@ -119,42 +112,7 @@ fn on_delete_arrow_editor(
 ) {
     close_all_dropdowns(&mut portal_q, None);
     for (win_ent, ed) in &ed_q {
-        safe_despawn(&mut commands, ed.arrow_entity);
+        commands.queue(CanvasAction::DeleteArrow(ed.arrow_entity));
         safe_despawn(&mut commands, win_ent);
-    }
-    commands.queue(sync_d2_code_in_world);
-}
-
-pub(super) fn sync_d2_code_in_world(world: &mut World) {
-    let new_code = {
-        let mut dirs_q = world.query::<&CanvasDirection>();
-        let mut vars_q = world.query::<&CanvasVars>();
-        let mut shapes_q = world.query::<&CanvasShape>();
-        let mut arrows_q = world.query::<&CanvasArrow>();
-        build_d2_source_string(
-            &dirs_q.query(world),
-            &vars_q.query(world),
-            &shapes_q.query(world),
-            &arrows_q.query(world),
-        )
-    };
-
-    if let Some(mut state) = world.get_resource_mut::<D2SourceState>() {
-        if state.code == new_code {
-            return;
-        }
-        state.code = new_code.clone();
-    }
-
-    let mut text_updates = Vec::new();
-    let mut area_q = world.query_filtered::<&mut ImeInputBox, With<D2SourceCodeTextArea>>();
-    for mut area in area_q.iter_mut(world) {
-        area.value = new_code.clone();
-        text_updates.push(area.text_entity);
-    }
-    for text_ent in text_updates {
-        if let Some(mut txt) = world.get_mut::<Text>(text_ent) {
-            txt.0 = new_code.clone();
-        }
     }
 }

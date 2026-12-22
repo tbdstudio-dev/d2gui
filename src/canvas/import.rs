@@ -1,47 +1,17 @@
+use super::{
+    ArrowNode,
+    arrow::{ArrowHeadAssets, spawn_canvas_arrow},
+    spawn_draggable_shape,
+};
 use bevy::prelude::*;
 
-use super::arrow::{ArrowHeadAssets, ArrowHeadVisual, ArrowLabelVisual, spawn_canvas_arrow};
-use super::shape::{CanvasShape, spawn_draggable_shape};
-use super::{ArrowNode, CanvasArrow};
-use crate::windows::safe_despawn;
+#[derive(Default)]
+pub(crate) struct ParsedGraph {
+    shapes: Vec<(String, String, String)>,
+    arrows: Vec<(Vec<String>, Option<String>)>,
+}
 
-/// D2 Code 匯入介面：解析 D2 語法中的節點與箭頭並在畫布上自動生成
-pub fn import_d2_code_to_canvas(
-    commands: &mut Commands,
-    arrow_assets: &ArrowHeadAssets,
-    d2_code: &str,
-    existing_shapes: Option<&Query<Entity, With<CanvasShape>>>,
-    existing_arrows: Option<
-        &Query<(Entity, Option<&ArrowHeadVisual>, Option<&ArrowLabelVisual>), With<CanvasArrow>>,
-    >,
-) {
-    if let Some(q) = existing_shapes {
-        for ent in q {
-            safe_despawn(commands, ent);
-        }
-    }
-    if let Some(aq) = existing_arrows {
-        for (ent, heads, lbl) in aq {
-            if let Some(h) = heads {
-                for &he in &h.0 {
-                    safe_despawn(commands, he);
-                }
-            }
-            if let Some(l) = lbl {
-                safe_despawn(commands, l.0);
-            }
-            safe_despawn(commands, ent);
-        }
-    }
-
-    let palette = [
-        Color::srgb(0.28, 0.56, 0.90),
-        Color::srgb(0.88, 0.42, 0.32),
-        Color::srgb(0.28, 0.72, 0.50),
-        Color::srgb(0.62, 0.44, 0.88),
-        Color::srgb(0.86, 0.64, 0.24),
-    ];
-
+pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
     let mut parsed_shapes: Vec<(String, String, String)> = Vec::new();
     let mut parsed_arrows: Vec<(Vec<String>, Option<String>)> = Vec::new();
     let mut brace_depth: i32 = 0;
@@ -117,6 +87,30 @@ pub fn import_d2_code_to_canvas(
 
         brace_depth = (brace_depth + open_count - close_count).max(0);
     }
+
+    (!parsed_shapes.is_empty()).then_some(ParsedGraph {
+        shapes: parsed_shapes,
+        arrows: parsed_arrows,
+    })
+}
+
+pub(crate) fn spawn_import(
+    commands: &mut Commands,
+    arrow_assets: &ArrowHeadAssets,
+    graph: ParsedGraph,
+) {
+    let ParsedGraph {
+        shapes: parsed_shapes,
+        arrows: parsed_arrows,
+    } = graph;
+    let palette = [
+        Color::srgb(0.28, 0.56, 0.90),
+        Color::srgb(0.88, 0.42, 0.32),
+        Color::srgb(0.28, 0.72, 0.50),
+        Color::srgb(0.62, 0.44, 0.88),
+        Color::srgb(0.86, 0.64, 0.24),
+    ];
+
     let count = parsed_shapes.len();
     let spacing_x = 165.0;
     let start_x = -((count.saturating_sub(1) as f32) * spacing_x) * 0.5;
@@ -180,5 +174,7 @@ pub fn get_saved_d2_code() -> String {
 
 pub fn spawn_initial_canvas(mut commands: Commands, arrow_assets: Res<ArrowHeadAssets>) {
     let loaded_code = get_saved_d2_code();
-    import_d2_code_to_canvas(&mut commands, &arrow_assets, &loaded_code, None, None);
+    if let Some(graph) = parse(&loaded_code) {
+        spawn_import(&mut commands, &arrow_assets, graph);
+    }
 }

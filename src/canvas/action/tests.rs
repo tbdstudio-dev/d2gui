@@ -1,0 +1,225 @@
+use super::*;
+use CanvasAction::*;
+use bevy::ecs::system::RunSystemOnce;
+
+fn setup() -> World {
+    let mut world = World::new();
+    world.init_resource::<History>();
+    world.init_resource::<DragState>();
+    world.init_resource::<CanvasToolMode>();
+    world.init_resource::<D2SourceState>();
+    world.init_resource::<Assets<Mesh>>();
+    world.init_resource::<Assets<ColorMaterial>>();
+    world
+        .run_system_once(super::super::setup_arrow_assets)
+        .unwrap();
+    world
+}
+fn shape(w: &mut World, id: &str) -> (Entity, Vec2) {
+    w.query::<(Entity, &CanvasShape, &Transform)>()
+        .iter(w)
+        .find(|(_, s, _)| s.id == id)
+        .map(|(e, _, t)| (e, t.translation.truncate()))
+        .unwrap()
+}
+fn check_arrow(w: &mut World, ids: &[&str]) {
+    let arrow = w.query::<&CanvasArrow>().single(w).unwrap();
+    assert_eq!(arrow.nodes.len(), ids.len());
+    for (n, id) in arrow.nodes.iter().zip(ids) {
+        assert_eq!(&w.get::<CanvasShape>(n.entity).unwrap().id, id);
+    }
+}
+#[test]
+fn move_delete_restore_and_redo() {
+    let mut w = setup();
+    Import(import::parse("a -> b").unwrap()).apply(&mut w);
+    let (e, from) = shape(&mut w, "a");
+    let to = Vec2::new(112., -43.);
+    let code = w.resource::<D2SourceState>().code.clone();
+    Move {
+        id: "a".into(),
+        from,
+        to,
+    }
+    .apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    DeleteShape(e).apply(&mut w);
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
+    Undo.apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, to);
+    check_arrow(&mut w, &["a", "b"]);
+    Undo.apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, from);
+    Redo.apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, to);
+    Redo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
+}
+
+#[test]
+fn preview_cancel_save_and_branch() {
+    let mut w = setup();
+    Import(import::parse("a: original").unwrap()).apply(&mut w);
+    let (e, _) = shape(&mut w, "a");
+    let mut s = w.get::<CanvasShape>(e).unwrap().clone();
+    s.label = "first".into();
+    PreviewShape(e, s.clone()).apply(&mut w);
+    Cancel.apply(&mut w);
+    assert_eq!(w.resource::<History>().undo.len(), 1);
+    let (e, _) = shape(&mut w, "a");
+    assert_eq!(w.get::<CanvasShape>(e).unwrap().label, "original");
+    PreviewShape(e, s.clone()).apply(&mut w);
+    s.label = "second".into();
+    PreviewShape(e, s).apply(&mut w);
+    Save.apply(&mut w);
+    assert_eq!(w.resource::<History>().undo.len(), 2);
+    Undo.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("original"));
+    Direction(D2Direction::Right).apply(&mut w);
+    assert!(w.resource::<History>().redo.is_empty());
+}
+
+#[test]
+fn queued_actions_and_import_are_atomic() {
+    let mut w = setup();
+    let mut q = bevy::ecs::world::CommandQueue::default();
+    q.push(Import(import::parse("a -> b -> c").unwrap()));
+    q.push(Theme(3));
+    q.push(ToggleSketch);
+    q.apply(&mut w);
+    let (e, _) = shape(&mut w, "b");
+    DeleteShape(e).apply(&mut w);
+    check_arrow(&mut w, &["a", "c"]);
+    Undo.apply(&mut w);
+    check_arrow(&mut w, &["a", "b", "c"]);
+    assert!(import::parse("a -- b").is_none());
+    check_arrow(&mut w, &["a", "b", "c"]);
+    Undo.apply(&mut w);
+    assert_eq!(
+        w.query::<&CanvasVars>()
+            .single(&w)
+            .unwrap()
+            .get_d2_config("sketch"),
+        None
+    );
+    Undo.apply(&mut w);
+    assert!(w.query::<&CanvasVars>().iter(&w).next().is_none());
+    Undo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 0);
+}
+
+#[test]
+fn drag_events_commit_once_and_shortcuts_restore_position() {
+    use bevy::{
+        camera::NormalizedRenderTarget,
+        picking::{
+            backend::HitData,
+            events::{Pointer, PointerDrag, PointerDragEnd, PointerDragStart},
+            pointer::{Location, PointerId},
+        },
+    };
+    let mut w = setup();
+    Import(import::parse("a: A").unwrap()).apply(&mut w);
+    let (entity, from) = shape(&mut w, "a");
+    let pointer = Pointer::new(
+        PointerId::Mouse,
+        Location {
+            target: NormalizedRenderTarget::None {
+                width: 800,
+                height: 600,
+            },
+            position: Vec2::ZERO,
+        },
+    );
+    let button = PointerButton::Primary;
+    w.trigger(PointerDragStart {
+        entity,
+        pointer: pointer.clone(),
+        button,
+        hit: HitData::new(Entity::PLACEHOLDER, 0., None, None),
+    });
+    let delta = Vec2::new(5., 8.);
+    for i in 1..=4 {
+        w.trigger(PointerDrag {
+            entity,
+            pointer: pointer.clone(),
+            button,
+            delta,
+            distance: delta * i as f32,
+        });
+    }
+    assert_eq!(w.resource::<History>().undo.len(), 1);
+    w.trigger(PointerDragEnd {
+        entity,
+        pointer,
+        button,
+        distance: delta * 4.,
+    });
+    w.flush();
+    assert_eq!(w.resource::<History>().undo.len(), 2);
+    let to = from + Vec2::new(20., -32.);
+    assert_eq!(shape(&mut w, "a").1, to);
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::SuperLeft);
+    keys.press(KeyCode::KeyZ);
+    w.insert_resource(keys);
+    w.run_system_once(shortcuts).unwrap();
+    assert_eq!(shape(&mut w, "a").1, from);
+    w.resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
+    w.run_system_once(shortcuts).unwrap();
+    assert_eq!(shape(&mut w, "a").1, to);
+}
+
+#[test]
+fn add_connect_edit_delete_arrow() {
+    let mut w = setup();
+    for id in ["a", "b"] {
+        AddShape {
+            shape: CanvasShape {
+                id: id.into(),
+                label: id.into(),
+                size: DEFAULT_SHAPE_SIZE,
+                kind: "rectangle".into(),
+                icon: None,
+                style: default(),
+            },
+            position: Vec2::ZERO,
+            color: Color::WHITE,
+        }
+        .apply(&mut w);
+    }
+    let nodes = ["a", "b"].map(|id| ArrowNode {
+        shape_id: id.into(),
+        entity: shape(&mut w, id).0,
+    });
+    Connect(nodes.to_vec()).apply(&mut w);
+    let (e, arrow) = w.query::<(Entity, &CanvasArrow)>().single(&w).unwrap();
+    let mut edited = arrow.clone();
+    edited.label = Some("new".into());
+    PreviewArrow(e, edited).apply(&mut w);
+    Save.apply(&mut w);
+    DeleteArrow(e).apply(&mut w);
+    Undo.apply(&mut w);
+    check_arrow(&mut w, &["a", "b"]);
+    assert_eq!(
+        w.query::<&CanvasArrow>()
+            .single(&w)
+            .unwrap()
+            .label
+            .as_deref(),
+        Some("new")
+    );
+    Undo.apply(&mut w);
+    assert!(
+        w.query::<&CanvasArrow>()
+            .single(&w)
+            .unwrap()
+            .label
+            .is_none()
+    );
+    Undo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
+    Undo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
+}

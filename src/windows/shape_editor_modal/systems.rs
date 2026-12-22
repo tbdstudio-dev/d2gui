@@ -5,10 +5,10 @@ use vut::widgets::slider::{SliderFill, SliderThumb, SliderValueText};
 use vut::{ColorPickerState, SliderState, ToggleSwitchState};
 
 use crate::canvas::CanvasShape;
-use crate::canvas::shape::ShapeTitleText;
+
 use crate::ime_input::ImeInputBox;
 
-use super::{EditorField, ShapeEditorScrollBody, ShapeEditorWindow, sync_d2_code_in_world};
+use super::{EditorField, ShapeEditorScrollBody, ShapeEditorWindow};
 
 pub(super) fn sync_shape_editor_readouts(
     slider_q: Query<(Entity, &SliderState), Changed<SliderState>>,
@@ -94,17 +94,15 @@ pub(super) fn sync_editor_to_canvas_shape(
         Option<&ColorPickerState>,
         Option<&SliderState>,
     )>,
-    mut shapes: Query<(&mut CanvasShape, &Children)>,
-    mut title_q: Query<&mut Text2d, With<ShapeTitleText>>,
+    shapes: Query<&CanvasShape>,
 ) {
     let Ok(ed) = ed_q.single() else {
         return;
     };
-    let Ok((mut shape, children)) = shapes.get_mut(ed.shape_entity) else {
+    let Ok(before) = shapes.get(ed.shape_entity) else {
         return;
     };
-
-    let before = shape.clone();
+    let mut shape = before.clone();
     let mut fill_on = false;
     let mut fill_hex = None;
     let mut stroke_on = false;
@@ -172,17 +170,15 @@ pub(super) fn sync_editor_to_canvas_shape(
         || shape.style != before.style;
 
     if changed {
-        for &child in children {
-            if let Ok(mut t2d) = title_q.get_mut(child) {
-                t2d.0 = shape.label.clone();
-            }
-        }
         commands.queue(|world: &mut World| {
             let mut q = world.query_filtered::<&mut Node, With<super::ShapeEditorErrorText>>();
             for mut node in q.iter_mut(world) {
                 node.display = Display::None;
             }
         });
-        commands.queue(sync_d2_code_in_world);
+        commands.queue(crate::canvas::action::CanvasAction::PreviewShape(
+            ed.shape_entity,
+            shape,
+        ));
     }
 }

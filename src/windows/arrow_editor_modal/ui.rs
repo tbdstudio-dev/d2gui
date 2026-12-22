@@ -11,7 +11,7 @@ use vut_core::{OklchColor, TextRole};
 use super::{
     ArrowChainPreviewText, ArrowDirectionDropdownLabel, ArrowEditorField, ArrowEditorScrollBody,
     ArrowEditorWindow, CancelArrowEditorEvent, DeleteArrowEditorEvent, SaveArrowEditorEvent,
-    format_chain_preview, sync_d2_code_in_world,
+    format_chain_preview,
 };
 use crate::canvas::arrow::ArrowDirection;
 use crate::canvas::{CanvasArrow, OpenArrowEditorEvent};
@@ -43,7 +43,7 @@ pub(super) fn on_open_arrow_editor(
     };
 
     let env = VutEnvironment::default();
-    let backup = arrow.clone();
+
     let win_w = 420.0_f32;
     let (center_x, top_y, max_win_h) = if let Ok(win) = window_q.single() {
         (
@@ -59,7 +59,6 @@ pub(super) fn on_open_arrow_editor(
         root.spawn((
             ArrowEditorWindow {
                 arrow_entity: arrow_ent,
-                backup,
             },
             Node {
                 position_type: PositionType::Absolute,
@@ -245,9 +244,11 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow
                                     .map(|w| w.arrow_entity);
                                 let mut next_preview = None;
                                 if let Some(ent) = target {
-                                    if let Some(mut ar) = world.get_mut::<CanvasArrow>(ent) {
+                                    if let Some(mut ar) = world.get::<CanvasArrow>(ent).cloned() {
                                         ar.direction = dir;
                                         next_preview = Some(format_chain_preview(&ar));
+                                        crate::canvas::action::CanvasAction::PreviewArrow(ent, ar)
+                                            .apply(world);
                                     }
                                 }
                                 if let Some(mut txt) = world
@@ -267,7 +268,6 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow
                                         ptxt.0 = preview;
                                     }
                                 }
-                                sync_d2_code_in_world(world);
                             });
                         });
                     }

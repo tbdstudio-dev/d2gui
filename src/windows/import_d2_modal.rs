@@ -5,8 +5,7 @@ use bevy::window::PrimaryWindow;
 use vut::{BodyText, ButtonShape, GlassSurface, ThemedStyle, UiButton, VutEnvironment, Widget};
 use vut_core::TextRole;
 
-use crate::canvas::arrow::{ArrowHeadAssets, ArrowHeadVisual, ArrowLabelVisual};
-use crate::canvas::{CanvasArrow, CanvasShape, import_d2_code_to_canvas};
+use crate::canvas::action::CanvasAction;
 use crate::ime_input::{ImeInputBox, spawn_ime_input};
 use crate::windows::{BlockingModal, safe_despawn};
 
@@ -71,12 +70,6 @@ fn on_confirm_import(
     modal_q: Query<Entity, With<ImportD2ModalOverlay>>,
     textarea_q: Query<&ImeInputBox, With<ImportD2Textarea>>,
     mut err_q: Query<(&mut Node, &mut Text), With<ImportD2ErrorText>>,
-    arrow_assets: Res<ArrowHeadAssets>,
-    shapes_q: Query<Entity, With<CanvasShape>>,
-    arrows_q: Query<
-        (Entity, Option<&ArrowHeadVisual>, Option<&ArrowLabelVisual>),
-        With<CanvasArrow>,
-    >,
 ) {
     let Ok(textarea) = textarea_q.single() else {
         return;
@@ -92,32 +85,16 @@ fn on_confirm_import(
         return;
     }
 
-    let has_content = code.lines().any(|line| {
-        let l = line.trim();
-        !l.is_empty()
-            && !l.starts_with('#')
-            && (l.contains("->") || l.contains(':') || l.contains("--"))
-    });
-
-    if !has_content {
+    let Some(graph) = crate::canvas::import::parse(&code) else {
         if let Ok((mut node, mut txt)) = err_q.single_mut() {
             node.display = Display::Flex;
-            txt.0 = "Invalid D2 syntax. Please provide shapes (e.g. id: \"Name\") or arrows (e.g. a -> b).".to_string();
+            txt.0 = "No supported shapes found. Please provide shapes (e.g. id: \"Name\") or arrows (e.g. a -> b).".to_string();
         }
         return;
-    }
+    };
 
     // 驗證通過，執行匯入
-    import_d2_code_to_canvas(
-        &mut commands,
-        &arrow_assets,
-        &code,
-        Some(&shapes_q),
-        Some(&arrows_q),
-    );
-
-    info!("Successfully imported D2 code (length: {})", code.len());
-
+    commands.queue(CanvasAction::Import(graph));
     if let Ok(ent) = modal_q.single() {
         safe_despawn(&mut commands, ent);
     }

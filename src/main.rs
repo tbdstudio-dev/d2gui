@@ -34,3 +34,9 @@ fn main() {
 
     app.run();
 }
+
+#[test]
+fn default_plugins_include_the_window_event_loop() {
+    // A render device alone can initialize without ever opening a window.
+    assert!(DefaultPlugins.build().enabled::<bevy::winit::WinitPlugin>());
+}

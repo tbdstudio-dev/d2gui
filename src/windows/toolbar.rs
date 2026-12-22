@@ -38,7 +38,11 @@ impl Plugin for ToolbarPlugin {
             .add_systems(Startup, (init_toolbar_window, init_global_tooltip))
             .add_systems(
                 Update,
-                (update_global_tooltip, sync_connect_tool_btn_visual),
+                (
+                    update_global_tooltip,
+                    sync_connect_tool_btn_visual,
+                    sync_settings,
+                ),
             )
             .add_observer(on_toggle_toolbar_window)
             .add_observer(
@@ -70,7 +74,7 @@ pub fn spawn_toolbar_window(
         .absolute()
         .left(Val::Px(24.0))
         .top(Val::Px(76.0))
-        .width(Val::Px(560.0))
+        .width(Val::Px(700.0))
         .height(Val::Px(92.0))
         .flex_grow(0.0)
         .spawn(root, env);
@@ -110,6 +114,27 @@ pub fn spawn_toolbar_window(
                         info!("Clicked Delete tool");
                     },
                 );
+
+                for (label, tip, redo) in [
+                    ("Undo", "Undo (Ctrl/Cmd + Z)", false),
+                    ("Redo", "Redo (Ctrl/Cmd + Shift + Z)", true),
+                ] {
+                    spawn_text_tool_button(row, label, tip).observe(
+                        move |mut click: On<PointerClick>,
+                              mut commands: Commands,
+                              modal: crate::windows::ActiveModalGuard| {
+                            click.propagate(false);
+                            if !modal.is_any_open() && click.button == PointerButton::Primary {
+                                use crate::canvas::action::CanvasAction;
+                                commands.queue(if redo {
+                                    CanvasAction::Redo
+                                } else {
+                                    CanvasAction::Undo
+                                });
+                            }
+                        },
+                    );
+                }
 
                 // 分隔線
                 row.spawn((
@@ -358,5 +383,47 @@ fn on_toggle_toolbar_window(
         commands.entity(ui_root.0).with_children(|root| {
             spawn_toolbar_window(root, &env, ui_root.0);
         });
+    }
+}
+
+fn sync_settings(
+    dirs: Query<&crate::canvas::CanvasDirection>,
+    configs: Query<&crate::canvas::CanvasVars>,
+    direction: Query<Entity, With<direction::ToolbarDirectionLabel>>,
+    theme: Query<Entity, With<vars::ToolbarThemeLabel>>,
+    engine: Query<Entity, With<vars::ToolbarEngineLabel>>,
+    sketch: Query<&Children, With<vars::VarsSketchBtn>>,
+    mut texts: Query<&mut Text>,
+) {
+    let dir = dirs.single().map(|d| d.direction).unwrap_or_default();
+    let config = configs.single().ok();
+    let value = |key| config.and_then(|v| v.get_d2_config(key));
+    let mut update = |entity: Entity, label: &str| {
+        if let Ok(mut text) = texts.get_mut(entity)
+            && text.0 != label
+        {
+            text.0 = label.into();
+        }
+    };
+    for e in &direction {
+        update(e, dir.as_d2());
+    }
+    for e in &theme {
+        update(e, &format!("Theme: {}", value("theme-id").unwrap_or("0")));
+    }
+    for e in &engine {
+        update(e, value("layout-engine").unwrap_or("dagre"));
+    }
+    for children in &sketch {
+        for &e in children {
+            update(
+                e,
+                if value("sketch") == Some("true") {
+                    "Sketch: on"
+                } else {
+                    "Sketch: off"
+                },
+            );
+        }
     }
 }

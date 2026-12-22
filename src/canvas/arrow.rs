@@ -25,7 +25,7 @@ pub struct ArrowNode {
     pub shape_id: String,
 }
 
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct CanvasArrow {
     pub nodes: Vec<ArrowNode>,
     pub label: Option<String>,

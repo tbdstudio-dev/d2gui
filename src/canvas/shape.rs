@@ -1,4 +1,4 @@
-use bevy::picking::events::{PointerClick, PointerDrag, PointerDragStart};
+use bevy::picking::events::{PointerClick, PointerDrag, PointerDragEnd, PointerDragStart};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::text::FontSize;
@@ -45,7 +45,7 @@ fn next_spawn_z() -> f32 {
 #[derive(Event, Debug, Clone, Copy)]
 pub struct OpenShapeEditorEvent(pub Entity);
 
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct CanvasShape {
     pub id: String,
     pub label: String,
@@ -134,6 +134,9 @@ fn bring_shape_to_front(
     }
 }
 
+#[derive(Component, Clone, Copy)]
+pub struct HeaderColor(pub Color);
+
 pub fn spawn_draggable_shape(
     commands: &mut Commands,
     position: Vec2,
@@ -158,6 +161,7 @@ pub fn spawn_draggable_shape(
                 icon: None,
                 style: ShapeStyle::default(),
             },
+            HeaderColor(header_color),
             Sprite {
                 color: Color::NONE,
                 custom_size: Some(size),
@@ -168,6 +172,7 @@ pub fn spawn_draggable_shape(
         ))
         .observe(on_shape_drag_start)
         .observe(on_shape_drag)
+        .observe(on_shape_drag_end)
         .observe(on_shape_click_for_connect)
         .id();
 
@@ -256,6 +261,7 @@ pub fn spawn_draggable_shape(
 }
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,
+    mut drag_state: ResMut<super::action::DragState>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
     mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
@@ -263,9 +269,31 @@ fn on_shape_drag_start(
     if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {
         return;
     }
+    if let Ok((_, tf)) = shapes.get(drag_start.entity) {
+        drag_state.0 = Some((drag_start.entity, tf.translation.truncate()));
+    }
     bring_shape_to_front(Some(drag_start.entity), &mut shapes);
 }
 
+fn on_shape_drag_end(
+    end: On<PointerDragEnd>,
+    mut state: ResMut<super::action::DragState>,
+    mut commands: Commands,
+    shapes: Query<(&CanvasShape, &Transform)>,
+) {
+    if let Some((e, from)) = state.0
+        && e == end.entity
+    {
+        state.0 = None;
+        if let Ok((shape, tf)) = shapes.get(e) {
+            commands.queue(super::action::CanvasAction::Move {
+                id: shape.id.clone(),
+                from,
+                to: tf.translation.truncate(),
+            });
+        }
+    }
+}
 fn on_shape_drag(
     drag: On<PointerDrag>,
     mode: Res<CanvasToolMode>,

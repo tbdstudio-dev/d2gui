@@ -4,11 +4,11 @@ use super::{
     AddShapeDraft, AddShapeErrorText, AddShapeIconInput, AddShapeIdInput, AddShapeModalOverlay,
     AddShapeNameInput, CancelAddShapeEvent, ConfirmAddShapeEvent, SHAPE_KINDS,
 };
-use crate::canvas::{CanvasShape, ShapeSpawnCounter, spawn_draggable_shape};
+use crate::canvas::action::CanvasAction;
+use crate::canvas::{CanvasShape, ShapeSpawnCounter};
 use crate::ime_input::ImeInputBox;
 use crate::ui::dropdown::{DropdownPortal, close_all_dropdowns};
 use crate::windows::safe_despawn;
-use crate::windows::shape_editor_modal::sync_d2_code_in_world;
 
 pub(super) fn on_cancel_modal(
     _trigger: On<CancelAddShapeEvent>,
@@ -109,27 +109,20 @@ pub(super) fn on_create_shape(
     ];
     let color = palette[draft.color_index];
 
-    let spawned_ent = spawn_draggable_shape(
-        &mut commands,
-        Vec2::new(offset, -offset * 0.6),
-        draft.default_size,
+    commands.queue(CanvasAction::AddShape {
+        shape: CanvasShape {
+            id: clean_id,
+            label: display_label,
+            icon: (shape_kind == "image" && !raw_icon.is_empty()).then_some(raw_icon),
+            kind: shape_kind,
+            size: draft.default_size,
+            style: default(),
+        },
+        position: Vec2::new(offset, -offset * 0.6),
         color,
-        &clean_id,
-        &display_label,
-        &shape_kind,
-    );
-
-    if shape_kind == "image" && !raw_icon.is_empty() {
-        commands.queue(move |world: &mut World| {
-            if let Some(mut sh) = world.get_mut::<CanvasShape>(spawned_ent) {
-                sh.icon = Some(raw_icon);
-            }
-        });
-    }
-
+    });
     close_all_dropdowns(&mut node_queries.p1(), None);
     for e in &modal_q {
         safe_despawn(&mut commands, e);
     }
-    commands.queue(sync_d2_code_in_world);
 }

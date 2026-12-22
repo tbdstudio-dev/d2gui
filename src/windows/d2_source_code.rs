@@ -10,11 +10,6 @@ use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 use crate::canvas::{CanvasArrow, CanvasDirection, CanvasShape, CanvasVars, spawn_initial_canvas};
 use crate::ime_input::{ImeInputBox, ImeInputText, spawn_ime_input};
 use crate::ui::UiRootEntity;
-use graph_to_code::{
-    on_canvas_arrow_added, on_canvas_direction_inserted, on_canvas_shape_added,
-    on_canvas_vars_inserted,
-};
-
 #[derive(Component)]
 pub struct D2SourceWindow;
 
@@ -60,10 +55,7 @@ impl Plugin for D2SourceCodePlugin {
                 )
                     .chain(),
             )
-            .add_observer(on_canvas_shape_added)
-            .add_observer(on_canvas_arrow_added)
-            .add_observer(on_canvas_direction_inserted)
-            .add_observer(on_canvas_vars_inserted)
+            .add_systems(Last, persist_source)
             .add_observer(on_toggle_d2_source_window);
     }
 }
@@ -103,16 +95,23 @@ fn sync_textarea_to_state(
         if state.code != input.value {
             state.code = input.value.clone();
         }
-
-        // 使用網頁端的 localStorage API 進行持久化儲存
-        #[cfg(target_arch = "wasm32")]
-        {
-            if let Some(window) = web_sys::window() {
-                if let Ok(Some(storage)) = window.local_storage() {
-                    let _ = storage.set("vut_d2_source_code", &input.value);
-                }
-            }
-        }
+    }
+}
+fn persist_source(
+    state: Res<D2SourceState>,
+    history: Res<crate::canvas::action::History>,
+    mut pending: Local<bool>,
+) {
+    *pending |= state.is_changed();
+    if !*pending || history.is_previewing() {
+        return;
+    }
+    *pending = false;
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(Some(storage)) = window.local_storage()
+    {
+        let _ = storage.set("vut_d2_source_code", &state.code);
     }
 }
 

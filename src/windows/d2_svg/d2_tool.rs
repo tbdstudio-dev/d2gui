@@ -2,8 +2,8 @@ use bevy::prelude::*;
 
 use super::D2SvgViewportSlot;
 use super::svg_img::IconFetchChannel;
-use crate::ime_input::ImeInputBox;
-use crate::windows::d2_source_code::D2SourceCodeTextArea;
+
+use crate::windows::d2_source_code::D2SourceState;
 
 #[cfg(target_arch = "wasm32")]
 use crate::windows::d2_svg::rebuild_d2_svg_stage;
@@ -33,23 +33,12 @@ impl Plugin for D2Plugin {
     }
 }
 
-/// 1. 直接比對字串內容（不依賴 Changed<ImeInputBox>），只有文字真正變動時才呼叫一次 requestRenderD2
-fn trigger_d2_compile_on_edit(
-    mut last_compiled_code: Local<String>,
-    area_q: Query<&ImeInputBox, With<D2SourceCodeTextArea>>,
-) {
-    let Ok(input_box) = area_q.single() else {
-        return;
-    };
-
-    // 字串沒變（包含只按方向鍵移動游標、或閒置時）直接跳過，絕不重置 JS 的 250ms 防抖動！
-    if input_box.value == *last_compiled_code {
+fn trigger_d2_compile_on_edit(source: Res<D2SourceState>) {
+    if !source.is_changed() {
         return;
     }
-    *last_compiled_code = input_box.value.clone();
-
     #[cfg(target_arch = "wasm32")]
-    d2_bridge::request_render_d2(&input_box.value);
+    d2_bridge::request_render_d2(&source.code);
 }
 
 /// 2. 輪詢 JS 編譯版本號：只要 JS 算完新版 SVG，就重繪 2D SVG 視窗
