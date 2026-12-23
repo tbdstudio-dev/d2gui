@@ -2,11 +2,11 @@ use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use vut::VutEnvironment;
 
-use super::spawn_text_tool_button;
 use super::tooltip::{GlobalTooltipBubble, hide_global_tooltip};
+use super::{IconTrigger, spawn_icon_tool_button};
 use crate::canvas::{D2LayoutEngine, action::CanvasAction};
 use crate::ui::dropdown::{
-    DropdownPortal, close_all_dropdowns, spawn_dropdown, spawn_dropdown_option,
+    DropdownPortal, close_all_dropdowns, spawn_dropdown_option, spawn_dropdown_with_trigger,
 };
 
 #[derive(Component)]
@@ -19,19 +19,26 @@ pub struct ToolbarThemeLabel;
 pub struct ToolbarEngineLabel;
 
 pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment) {
-    spawn_text_tool_button(row, "Sketch: off", "Toggle Sketch Mode (d2-config)")
-        .insert(VarsSketchBtn)
-        .observe(on_sketch_btn_click);
-
-    // 1. Theme 下拉選單（20 個選項自動支援最大高度 260px 與滾輪捲動）
-    spawn_dropdown(
+    spawn_icon_tool_button(
         row,
         env,
-        "Theme: 0",
-        96.0,
+        icon!("pencil-ruler"),
+        "Toggle Sketch Mode (d2-config)",
+    )
+    .insert(VarsSketchBtn)
+    .observe(on_sketch_btn_click);
+
+    // 1. Theme 下拉選單（20 個選項自動支援最大高度 260px 與滾輪捲動）
+    spawn_dropdown_with_trigger(
+        row,
+        env,
+        IconTrigger {
+            svg: icon!("palette"),
+            label: "Theme: 0".into(),
+            marker: ToolbarThemeLabel,
+        },
         220.0,
         Some(260.0),
-        ToolbarThemeLabel,
         |menu| {
             for theme in crate::canvas::vars::D2_THEMES {
                 let theme_id = theme.id;
@@ -49,14 +56,16 @@ pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment)
         D2LayoutEngine::Tala,
     ];
 
-    spawn_dropdown(
+    spawn_dropdown_with_trigger(
         row,
         env,
-        "Engine: dagre",
-        124.0,
+        IconTrigger {
+            svg: icon!("settings-2"),
+            label: "Engine: dagre".into(),
+            marker: ToolbarEngineLabel,
+        },
         110.0,
         None,
-        ToolbarEngineLabel,
         move |menu| {
             for engine in engines {
                 spawn_dropdown_option(menu, engine.as_d2(), move |commands| {

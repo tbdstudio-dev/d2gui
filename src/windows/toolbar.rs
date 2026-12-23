@@ -1,10 +1,21 @@
+macro_rules! icon {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/windows/toolbar/icons/",
+            $name,
+            ".svg"
+        ))
+    };
+}
+
 pub mod layout;
 pub mod tooltip;
 pub mod vars;
 
 use bevy::picking::events::{PointerClick, PointerOut, PointerOver};
 use bevy::prelude::*;
-use bevy::text::FontSize;
+use vut::SvgIcon;
 use vut::{HasModifier, VutEnvironment, Widget, docking::window::SubWindow};
 
 use crate::canvas::shape::ShapeKind;
@@ -40,7 +51,7 @@ impl Plugin for ToolbarPlugin {
                 Update,
                 (
                     update_global_tooltip,
-                    sync_connect_tool_btn_visual,
+                    sync_tool_visuals,
                     sync_settings,
                     layout::sync_controls,
                 ),
@@ -75,7 +86,7 @@ pub fn spawn_toolbar_window(
         .absolute()
         .left(Val::Px(24.0))
         .top(Val::Px(76.0))
-        .width(Val::Px(960.0))
+        .width(Val::Px(496.0))
         .height(Val::Px(92.0))
         .flex_grow(0.0)
         .spawn(root, env);
@@ -96,20 +107,22 @@ pub fn spawn_toolbar_window(
                 ..default()
             })
             .with_children(|row| {
-                spawn_icon_tool_button(row, "In", "Import D2 Source Code")
+                spawn_icon_tool_button(row, env, icon!("file-input"), "Import D2 Source Code")
                     .observe(on_import_d2_click);
 
-                spawn_icon_tool_button(row, "+", "Add Shape").observe(on_add_shape_click);
+                spawn_icon_tool_button(row, env, icon!("square-plus"), "Add Shape")
+                    .observe(on_add_shape_click);
 
                 spawn_icon_tool_button(
                     row,
-                    "↗",
+                    env,
+                    icon!("workflow"),
                     "Connect Shapes (Click in sequence, Esc / Right-Click to finish)",
                 )
                 .insert(ConnectToolBtn)
                 .observe(on_connect_tool_click);
 
-                spawn_icon_tool_button(row, "×", "Delete (Coming soon)").observe(
+                spawn_icon_tool_button(row, env, icon!("trash-2"), "Delete (Coming soon)").observe(
                     |mut click: On<PointerClick>| {
                         click.propagate(false);
                         info!("Clicked Delete tool");
@@ -117,10 +130,10 @@ pub fn spawn_toolbar_window(
                 );
 
                 for (label, tip, redo) in [
-                    ("Undo", "Undo (Ctrl/Cmd + Z)", false),
-                    ("Redo", "Redo (Ctrl/Cmd + Shift + Z)", true),
+                    (icon!("undo-2"), "Undo (Ctrl/Cmd + Z)", false),
+                    (icon!("redo-2"), "Redo (Ctrl/Cmd + Shift + Z)", true),
                 ] {
-                    spawn_text_tool_button(row, label, tip).observe(
+                    spawn_icon_tool_button(row, env, label, tip).observe(
                         move |mut click: On<PointerClick>,
                               mut commands: Commands,
                               modal: crate::windows::ActiveModalGuard| {
@@ -155,16 +168,18 @@ pub fn spawn_toolbar_window(
 }
 pub(super) fn spawn_icon_tool_button<'a>(
     parent: &'a mut ChildSpawnerCommands,
-    icon_symbol: &str,
-    tooltip_text: &'static str,
+    env: &VutEnvironment,
+    svg: &'static str,
+    tooltip_text: &str,
 ) -> EntityCommands<'a> {
     let mut cmd = parent.spawn((
         ToolButtonTooltip {
-            text: tooltip_text,
+            text: tooltip_text.into(),
             hovered: false,
             timer: 0.0,
         },
         Node {
+            flex_shrink: 0.,
             width: Val::Px(36.0),
             height: Val::Px(36.0),
             border: UiRect::all(Val::Px(1.0)),
@@ -178,61 +193,27 @@ pub(super) fn spawn_icon_tool_button<'a>(
     ));
 
     cmd.with_children(|btn| {
-        btn.spawn((
-            Text::new(icon_symbol),
-            TextFont {
-                font_size: FontSize::Px(20.0),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        ));
+        SvgIcon::new(svg, 20.)
+            .color(Color::WHITE)
+            .label(tooltip_text)
+            .spawn(btn, env);
     })
     .observe(on_tool_btn_hover)
     .observe(on_tool_btn_unhover);
-
     cmd
 }
 
-pub(super) fn spawn_text_tool_button<'a>(
-    parent: &'a mut ChildSpawnerCommands,
-    initial_label: &str,
-    tooltip_text: &'static str,
-) -> EntityCommands<'a> {
-    let mut cmd = parent.spawn((
-        ToolButtonTooltip {
-            text: tooltip_text,
-            hovered: false,
-            timer: 0.0,
-        },
-        Node {
-            height: Val::Px(36.0),
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(0.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(6.0)),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
-        BackgroundColor(Color::srgb(0.16, 0.18, 0.22)),
-    ));
-
-    cmd.with_children(|btn| {
-        btn.spawn((
-            Text::new(initial_label),
-            TextFont {
-                font_size: FontSize::Px(13.0),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        ));
-    })
-    .observe(on_tool_btn_hover)
-    .observe(on_tool_btn_unhover);
-
-    cmd
+struct IconTrigger<M> {
+    svg: &'static str,
+    label: String,
+    marker: M,
+}
+impl<M: Bundle> Widget for IconTrigger<M> {
+    fn spawn(self, parent: &mut ChildSpawnerCommands, env: &VutEnvironment) -> Entity {
+        spawn_icon_tool_button(parent, env, self.svg, &self.label)
+            .insert((crate::ui::dropdown::DropdownTrigger, self.marker))
+            .id()
+    }
 }
 
 fn on_connect_tool_click(
@@ -251,74 +232,58 @@ fn on_connect_tool_click(
     };
 }
 
-fn sync_connect_tool_btn_visual(
+fn sync_tool_visuals(
     mode: Res<CanvasToolMode>,
-    mut btn_q: Query<
-        (&ToolButtonTooltip, &mut BackgroundColor, &mut BorderColor),
-        With<ConnectToolBtn>,
-    >,
+    configs: Query<&crate::canvas::CanvasVars>,
+    mut buttons: Query<(
+        &ToolButtonTooltip,
+        Has<ConnectToolBtn>,
+        Has<vars::VarsSketchBtn>,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
 ) {
-    if !mode.is_changed() {
-        return;
-    }
-
-    let is_active = matches!(*mode, CanvasToolMode::ConnectArrow(_));
-    for (tooltip, mut bg, mut border) in &mut btn_q {
-        if is_active {
-            bg.0 = Color::srgba(0.22, 0.55, 0.96, 0.42);
-            *border = BorderColor::all(Color::srgb(0.40, 0.75, 1.0));
+    let connecting = matches!(*mode, CanvasToolMode::ConnectArrow(_));
+    let sketching = configs
+        .single()
+        .is_ok_and(|v| v.get_d2_config("sketch") == Some("true"));
+    for (tooltip, connect, sketch, mut bg, mut border) in &mut buttons {
+        let (fill, stroke) = if connect && connecting || sketch && sketching {
+            (
+                Color::srgba(0.22, 0.55, 0.96, 0.42),
+                Color::srgb(0.40, 0.75, 1.),
+            )
         } else if tooltip.hovered {
-            bg.0 = Color::srgb(0.22, 0.25, 0.31);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.40));
+            (
+                Color::srgb(0.22, 0.25, 0.31),
+                Color::srgba(1., 1., 1., 0.40),
+            )
         } else {
-            bg.0 = Color::srgb(0.16, 0.18, 0.22);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22));
-        }
+            (
+                Color::srgb(0.16, 0.18, 0.22),
+                Color::srgba(1., 1., 1., 0.22),
+            )
+        };
+        bg.set_if_neq(BackgroundColor(fill));
+        border.set_if_neq(BorderColor::all(stroke));
     }
 }
 
-fn on_tool_btn_hover(
-    hover: On<PointerOver>,
-    mode: Res<CanvasToolMode>,
-    mut btn_q: Query<(
-        &mut ToolButtonTooltip,
-        &mut BackgroundColor,
-        &mut BorderColor,
-        Option<&ConnectToolBtn>,
-    )>,
-) {
-    if let Ok((mut tooltip, mut bg, mut border, is_connect_btn)) = btn_q.get_mut(hover.entity) {
+fn on_tool_btn_hover(hover: On<PointerOver>, mut buttons: Query<&mut ToolButtonTooltip>) {
+    if let Ok(mut tooltip) = buttons.get_mut(hover.entity) {
         tooltip.hovered = true;
-        tooltip.timer = 0.0;
-        let is_active_connect =
-            is_connect_btn.is_some() && matches!(*mode, CanvasToolMode::ConnectArrow(_));
-        if !is_active_connect {
-            bg.0 = Color::srgb(0.22, 0.25, 0.31);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.40));
-        }
+        tooltip.timer = 0.;
     }
 }
 
 fn on_tool_btn_unhover(
     unhover: On<PointerOut>,
-    mode: Res<CanvasToolMode>,
-    mut btn_q: Query<(
-        &mut ToolButtonTooltip,
-        &mut BackgroundColor,
-        &mut BorderColor,
-        Option<&ConnectToolBtn>,
-    )>,
+    mut buttons: Query<&mut ToolButtonTooltip>,
     mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
 ) {
-    if let Ok((mut tooltip, mut bg, mut border, is_connect_btn)) = btn_q.get_mut(unhover.entity) {
+    if let Ok(mut tooltip) = buttons.get_mut(unhover.entity) {
         tooltip.hovered = false;
-        tooltip.timer = 0.0;
-        let is_active_connect =
-            is_connect_btn.is_some() && matches!(*mode, CanvasToolMode::ConnectArrow(_));
-        if !is_active_connect {
-            bg.0 = Color::srgb(0.16, 0.18, 0.22);
-            *border = BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22));
-        }
+        tooltip.timer = 0.;
     }
     hide_global_tooltip(&mut tip_q);
 }
@@ -394,14 +359,21 @@ fn sync_settings(
     labels: Query<(Entity, &layout::LayoutLabel)>,
     theme: Query<Entity, With<vars::ToolbarThemeLabel>>,
     engine: Query<Entity, With<vars::ToolbarEngineLabel>>,
-    sketch: Query<&Children, With<vars::VarsSketchBtn>>,
+    sketch: Query<Entity, With<vars::VarsSketchBtn>>,
+    mut tips: Query<&mut ToolButtonTooltip>,
+    children: Query<&Children>,
+    mut icons: Query<&mut UiTransform, With<vut::SvgSurface>>,
     mut texts: Query<&mut Text>,
 ) {
     let root = layouts.single().copied().unwrap_or_default();
     let config = configs.single().ok();
     let value = |key| config.and_then(|v| v.get_d2_config(key));
     let mut update = |entity: Entity, label: &str| {
-        if let Ok(mut text) = texts.get_mut(entity)
+        if let Ok(mut tip) = tips.get_mut(entity) {
+            if tip.text != label {
+                tip.text = label.into();
+            }
+        } else if let Ok(mut text) = texts.get_mut(entity)
             && text.0 != label
         {
             text.0 = label.into();
@@ -419,6 +391,26 @@ fn sync_settings(
         } else {
             root
         };
+        if label.target.is_none()
+            && label.direction
+            && let Ok(children) = children.get(e)
+        {
+            use crate::canvas::D2Direction::*;
+            let angle = match settings.direction {
+                Some(Left) => 180.,
+                Some(Up) => -90.,
+                Some(Right) => 0.,
+                Some(Down) | None => 90.,
+            };
+            for child in children.iter() {
+                if let Ok(mut icon) = icons.get_mut(child) {
+                    let rotation = Rot2::degrees(angle);
+                    if icon.rotation != rotation {
+                        icon.rotation = rotation;
+                    }
+                }
+            }
+        }
         update(e, &label.text(settings));
     }
     for e in &theme {
@@ -430,16 +422,38 @@ fn sync_settings(
             &format!("Engine: {}", value("layout-engine").unwrap_or("dagre")),
         );
     }
-    for children in &sketch {
-        for &e in children {
-            update(
-                e,
-                if value("sketch") == Some("true") {
-                    "Sketch: on"
-                } else {
-                    "Sketch: off"
-                },
-            );
-        }
+    for e in &sketch {
+        update(
+            e,
+            if value("sketch") == Some("true") {
+                "Sketch: on"
+            } else {
+                "Sketch: off"
+            },
+        );
+    }
+}
+
+#[test]
+fn toolbar_has_uniform_svg_buttons() {
+    let mut world = World::new();
+    let root = world.spawn_empty().id();
+    world.commands().entity(root).with_children(|row| {
+        spawn_toolbar_window(row, &VutEnvironment::default(), root);
+    });
+    world.flush();
+    let mut buttons = world.query_filtered::<(&Node, &Children), With<ToolButtonTooltip>>();
+    assert_eq!(buttons.iter(&world).count(), 11);
+    for (button, children) in buttons.iter(&world) {
+        assert_eq!((button.width, button.height), (Val::Px(36.), Val::Px(36.)));
+        let id = children[0];
+        let icon = world.get::<Node>(id).unwrap();
+        assert_eq!((icon.width, icon.height), (Val::Px(20.), Val::Px(20.)));
+        let vut::SvgSource::Markup { svg, .. } = &world.get::<vut::SvgSurface>(id).unwrap().source
+        else {
+            panic!("expected inline SVG")
+        };
+        let doc = roxmltree::Document::parse(svg).unwrap();
+        assert_eq!(doc.root_element().attribute("viewBox"), Some("0 0 24 24"));
     }
 }

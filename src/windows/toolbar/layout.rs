@@ -1,14 +1,14 @@
 use crate::canvas::{
     CanvasShape, D2Direction, D2Layout, LayoutSettings, action::CanvasAction, shape::ShapeKind,
 };
-use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
+use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option, spawn_dropdown_with_trigger};
 use bevy::prelude::*;
 use vut::VutEnvironment;
 
 #[derive(Component)]
 pub(super) struct LayoutLabel {
     pub target: Option<Entity>,
-    direction: bool,
+    pub(super) direction: bool,
 }
 impl LayoutLabel {
     pub fn text(&self, settings: LayoutSettings) -> String {
@@ -38,30 +38,39 @@ pub(crate) fn spawn_controls(
     for direction in [false, true] {
         let marker = LayoutLabel { target, direction };
         let width = if direction { 152. } else { 174. };
-        let anchor = spawn_dropdown(
-            row,
-            env,
-            marker.text(settings),
-            width,
-            width,
-            None,
-            marker,
-            move |menu| {
-                if direction {
-                    option(menu, target, "Default", |s| s.direction = None);
-                    for &value in D2Direction::ALL {
-                        option(menu, target, value.as_d2(), move |s| {
-                            s.direction = Some(value)
-                        });
-                    }
-                } else {
-                    option(menu, target, "Default", |s| s.layout = None);
-                    for &value in D2Layout::ALL {
-                        option(menu, target, value.as_d2(), move |s| s.layout = Some(value));
-                    }
+        let build = move |menu: &mut ChildSpawnerCommands| {
+            if direction {
+                option(menu, target, "Default", |s| s.direction = None);
+                for &value in D2Direction::ALL {
+                    option(menu, target, value.as_d2(), move |s| {
+                        s.direction = Some(value)
+                    });
                 }
-            },
-        );
+            } else {
+                option(menu, target, "Default", |s| s.layout = None);
+                for &value in D2Layout::ALL {
+                    option(menu, target, value.as_d2(), move |s| s.layout = Some(value));
+                }
+            }
+        };
+        let label = marker.text(settings);
+        let anchor = if target.is_none() {
+            let svg = if direction {
+                icon!("move-right")
+            } else {
+                icon!("layout-dashboard")
+            };
+            spawn_dropdown_with_trigger(
+                row,
+                env,
+                super::IconTrigger { svg, label, marker },
+                width,
+                None,
+                build,
+            )
+        } else {
+            spawn_dropdown(row, env, label, width, width, None, marker, build)
+        };
         row.commands()
             .entity(anchor)
             .insert(LayoutControl { target, direction });

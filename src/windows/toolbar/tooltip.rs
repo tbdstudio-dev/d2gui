@@ -5,7 +5,7 @@ use crate::ui::UiRootEntity;
 
 #[derive(Component)]
 pub struct ToolButtonTooltip {
-    pub text: &'static str,
+    pub text: String,
     pub hovered: bool,
     pub timer: f32,
 }
@@ -81,7 +81,7 @@ pub fn update_global_tooltip(
             }
             if let Ok(mut text) = text_q.single_mut() {
                 if text.0 != tooltip.text {
-                    text.0 = tooltip.text.to_string();
+                    text.0.clone_from(&tooltip.text);
                 }
             }
         }

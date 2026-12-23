@@ -316,6 +316,24 @@ where
         min_width: min_btn_width,
         marker: label_marker,
     };
+    spawn_dropdown_with_trigger(
+        parent,
+        env,
+        trigger,
+        min_menu_width,
+        max_menu_height,
+        build_items,
+    )
+}
+
+pub(crate) fn spawn_dropdown_with_trigger(
+    parent: &mut ChildSpawnerCommands,
+    env: &VutEnvironment,
+    trigger: impl Widget,
+    min_menu_width: f32,
+    max_menu_height: Option<f32>,
+    build_items: impl FnOnce(&mut ChildSpawnerCommands<'_>) + Send + Sync + 'static,
+) -> Entity {
     let menu = MenuListWidget {
         min_width: min_menu_width,
         max_height: max_menu_height,
