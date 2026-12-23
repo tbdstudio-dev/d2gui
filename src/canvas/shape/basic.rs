@@ -66,16 +66,20 @@ impl BasicShape {
         f: &mut fmt::Formatter<'_>,
         id: &str,
         escaped: &str,
+        dimensions: super::Dimensions,
     ) -> fmt::Result {
         let has_custom_kind = self.kind != BasicShapeKind::Rectangle;
         let has_icon = self.icon.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let has_style = !self.style.is_empty();
+        let compact = self.style.is_empty()
+            && !has_icon
+            && self.layout.explicit().is_none()
+            && dimensions == super::Dimensions::default();
 
-        if !has_custom_kind && !has_icon && !has_style && self.layout.explicit().is_none() {
+        if !has_custom_kind && compact {
             return write!(f, "{}: \"{}\"", id, escaped);
         }
 
-        if has_custom_kind && !has_icon && !has_style && self.layout.explicit().is_none() {
+        if compact {
             return write!(
                 f,
                 "{}: \"{}\" {{ shape: {} }}",
@@ -92,6 +96,7 @@ impl BasicShape {
         if has_custom_kind {
             writeln!(f, "  shape: {}", self.kind.as_d2())?;
         }
+        dimensions.write_fields(f)?;
         if let Some(ref icon_url) = self.icon {
             let trimmed = icon_url.trim();
             if !trimmed.is_empty() {

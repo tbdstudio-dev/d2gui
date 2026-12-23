@@ -759,3 +759,34 @@ fn escape_closes_delete_picker_without_deleting_edges() {
     );
     assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 2);
 }
+
+#[test]
+fn d2_dimensions_preserve_canvas_bounds_and_survive_history() {
+    let mut w = setup();
+    Import(import::parse("parent: { child: hi }").unwrap()).apply(&mut w);
+    let child = shape(&mut w, "child").0;
+    let parent = shape(&mut w, "parent").0;
+    let original = w.get::<CanvasShape>(child).unwrap().clone();
+    let parent_size = w.get::<CanvasShape>(parent).unwrap().size;
+    let mut changed = original.clone();
+    changed.dimensions.width = Some(320);
+    PreviewShape(child, changed).apply(&mut w);
+    assert!(!w.get::<CanvasShape>(child).unwrap().is_container());
+    assert_eq!(w.get::<CanvasShape>(parent).unwrap().size, parent_size);
+    assert_eq!(
+        w.get::<Sprite>(child).unwrap().custom_size,
+        Some(original.size)
+    );
+    assert_eq!(w.get::<CanvasShape>(child).unwrap().size, original.size);
+    Save.apply(&mut w);
+    Undo.apply(&mut w);
+    let restored = shape(&mut w, "child").0;
+    assert_eq!(w.get::<CanvasShape>(restored).unwrap(), &original);
+    Redo.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("width: 320"));
+    let restored = shape(&mut w, "child").0;
+    PreviewShape(restored, original).apply(&mut w);
+    assert!(!w.resource::<D2SourceState>().code.contains("width:"));
+    Cancel.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("width: 320"));
+}

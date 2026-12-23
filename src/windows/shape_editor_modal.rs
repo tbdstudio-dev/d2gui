@@ -1,6 +1,7 @@
 use crate::canvas::shape::{BasicShapeKind, ShapeKind};
 mod basic;
 mod class;
+mod dimensions;
 mod members;
 mod sql_table;
 mod systems;
@@ -117,6 +118,7 @@ fn on_save_shape_editor(
     mut commands: Commands,
     ed_q: Query<(Entity, &ShapeEditorWindow)>,
     shapes: Query<&CanvasShape>,
+    sizes: Query<(&dimensions::Axis, &crate::ime_input::ImeInputBox)>,
     draft: members::Draft,
     text: text::Inputs,
     mut node_queries: ParamSet<(
@@ -137,6 +139,11 @@ fn on_save_shape_editor(
                 } else {
                     draft.read(shape)
                 }
+            })
+            .and_then(|updated| {
+                let mut next = updated.unwrap_or_else(|| shape.clone());
+                next.dimensions = dimensions::read(&sizes, &next.kind)?;
+                Ok((next != *shape).then_some(next))
             });
         match updated {
             Ok(Some(next)) => commands.queue(CanvasAction::PreviewShape(ed.shape_entity, next)),

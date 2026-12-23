@@ -30,7 +30,6 @@ use tooltip::{
     GlobalTooltipBubble, ToolButtonTooltip, hide_global_tooltip, init_global_tooltip,
     update_global_tooltip,
 };
-use vars::spawn_vars_controls;
 
 #[derive(Component)]
 pub struct ToolbarWindow;
@@ -129,7 +128,7 @@ pub fn spawn_toolbar_window(
         .left(Val::Px(24.0))
         .top(Val::Px(76.0))
         .width(Val::Px(496.0))
-        .height(Val::Px(92.0))
+        .height(Val::Px(104.0))
         .flex_grow(0.0)
         .spawn(root, env);
 
@@ -141,43 +140,46 @@ pub fn spawn_toolbar_window(
                 position_type: PositionType::Absolute,
                 left: Val::Px(10.0),
                 right: Val::Px(10.0),
-                top: Val::Px(42.0),
+                top: Val::Px(54.0),
                 height: Val::Px(40.0),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(6.0),
+                column_gap: Val::Px(12.0),
                 ..default()
             })
             .with_children(|row| {
-                spawn_icon_tool_button(row, env, icon!("file-input"), "Import D2 Source Code")
-                    .observe(on_import_d2_click);
+                tool_group(row, "File", |row| {
+                    spawn_icon_tool_button(row, env, icon!("file-input"), "Import D2 Source Code")
+                        .observe(on_import_d2_click);
+                });
+                tool_group(row, "Mode", |row| {
+                    spawn_icon_tool_button(
+                        row,
+                        env,
+                        icon!("workflow"),
+                        "Connect Shapes (Click in sequence, Esc / Right-Click to finish)",
+                    )
+                    .insert(ConnectToolBtn)
+                    .observe(on_tool_click);
 
-                spawn_icon_tool_button(row, env, icon!("square-plus"), "Add Shape")
-                    .observe(on_add_shape_click);
+                    spawn_icon_tool_button(
+                        row,
+                        env,
+                        icon!("trash-2"),
+                        "Delete shapes or connections (Esc to exit)",
+                    )
+                    .insert(DeleteToolBtn)
+                    .observe(on_tool_click);
+                });
+                tool_group(row, "Edit", |row| {
+                    spawn_icon_tool_button(row, env, icon!("square-plus"), "Add Shape")
+                        .observe(on_add_shape_click);
 
-                spawn_icon_tool_button(
-                    row,
-                    env,
-                    icon!("workflow"),
-                    "Connect Shapes (Click in sequence, Esc / Right-Click to finish)",
-                )
-                .insert(ConnectToolBtn)
-                .observe(on_tool_click);
-
-                spawn_icon_tool_button(
-                    row,
-                    env,
-                    icon!("trash-2"),
-                    "Delete shapes or connections (Esc to exit)",
-                )
-                .insert(DeleteToolBtn)
-                .observe(on_tool_click);
-
-                for (label, tip, redo) in [
-                    (icon!("undo-2"), "Undo (Ctrl/Cmd + Z)", false),
-                    (icon!("redo-2"), "Redo (Ctrl/Cmd + Shift + Z)", true),
-                ] {
-                    spawn_icon_tool_button(row, env, label, tip).observe(
+                    for (label, tip, redo) in [
+                        (icon!("undo-2"), "Undo (Ctrl/Cmd + Z)", false),
+                        (icon!("redo-2"), "Redo (Ctrl/Cmd + Shift + Z)", true),
+                    ] {
+                        spawn_icon_tool_button(row, env, label, tip).observe(
                         move |mut click: On<PointerClick>,
                               mut commands: Commands,
                               modal: crate::windows::ActiveModalGuard| {
@@ -192,24 +194,73 @@ pub fn spawn_toolbar_window(
                             }
                         },
                     );
-                }
-
-                // 分隔線
-                row.spawn((
-                    Node {
-                        width: Val::Px(1.0),
-                        height: Val::Px(22.0),
-                        margin: UiRect::horizontal(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.16)),
-                ));
-
-                layout::spawn_controls(row, env, None, default());
-                spawn_vars_controls(row, env);
+                    }
+                });
+                tool_group(row, "Layout", |row| {
+                    layout::spawn_controls(row, env, None, default());
+                    vars::spawn_engine_control(row, env);
+                });
+                tool_group(row, "Style", |row| vars::spawn_style_controls(row, env));
             });
         });
 }
+
+fn tool_group(
+    row: &mut ChildSpawnerCommands,
+    title: &'static str,
+    buttons: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    row.spawn(Node {
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(5.),
+        flex_shrink: 0.,
+        ..default()
+    })
+    .with_children(|group| {
+        // Let the visible buttons determine the width, even when Direction is hidden.
+        group
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::ZERO,
+                    right: Val::ZERO,
+                    top: Val::Px(-18.),
+                    height: Val::Px(14.),
+                    column_gap: Val::Px(4.),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|header| {
+                let rule = || {
+                    (
+                        Node {
+                            height: Val::Px(1.),
+                            flex_grow: 1.,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.68, 0.78, 0.92, 0.32)),
+                        Pickable::IGNORE,
+                    )
+                };
+                header.spawn(rule());
+                header.spawn((
+                    Text::new(title),
+                    TextFont {
+                        font_size: bevy::text::FontSize::Px(11.),
+                        ..default()
+                    },
+                    TextLayout::no_wrap(),
+                    TextColor(Color::srgb(0.72, 0.79, 0.89)),
+                    Pickable::IGNORE,
+                ));
+                header.spawn(rule());
+            });
+        buttons(group);
+    });
+}
+
 pub(super) fn spawn_icon_tool_button<'a>(
     parent: &'a mut ChildSpawnerCommands,
     env: &VutEnvironment,

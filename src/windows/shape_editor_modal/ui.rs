@@ -102,6 +102,7 @@ pub(super) fn on_open_shape_editor(
             if choices.len() > 1 {
                 parent_dropdown(win, &env, shape_ent, choices, selected);
             }
+            super::dimensions::spawn(win, &env, shape.dimensions);
             match &shape.kind {
                 ShapeKind::Basic(b) => {
                     super::basic::spawn(win, &env, &shape.label, b, shape.is_container(), shape_ent)

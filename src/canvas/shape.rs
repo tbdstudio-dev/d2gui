@@ -86,7 +86,34 @@ pub struct CanvasShape {
     pub label: String,
     pub parent_id: Option<String>,
     pub kind: ShapeKind,
+    pub dimensions: Dimensions,
     pub size: Vec2,
+}
+
+/// Optional D2 output dimensions, independent of the canvas card size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dimensions {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+impl Dimensions {
+    pub fn equal_sides(kind: &ShapeKind) -> bool {
+        matches!(kind, ShapeKind::Basic(b) if matches!(b.kind, BasicShapeKind::Circle | BasicShapeKind::Square))
+    }
+
+    fn fields(self) -> impl Iterator<Item = String> {
+        [("width", self.width), ("height", self.height)]
+            .into_iter()
+            .filter_map(|(key, v)| v.map(|n| format!("{key}: {n}")))
+    }
+
+    fn write_fields(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for field in self.fields() {
+            writeln!(f, "  {field}")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Component)]
@@ -125,6 +152,7 @@ impl CanvasShape {
             label,
             parent_id: None,
             kind,
+            dimensions: default(),
             size,
         }
     }
@@ -191,11 +219,12 @@ impl fmt::Display for CanvasShape {
         let escaped = self.label.replace('"', "\\\"");
 
         match &self.kind {
-            ShapeKind::Text(t) => return t.write_d2(f, &self.id, &self.label),
-            ShapeKind::Basic(b) => return b.write_d2(f, &self.id, &escaped),
+            ShapeKind::Text(t) => return t.write_d2(f, &self.id, &self.label, self.dimensions),
+            ShapeKind::Basic(b) => return b.write_d2(f, &self.id, &escaped, self.dimensions),
             ShapeKind::Class(c) => {
                 writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
                 writeln!(f, "  shape: class")?;
+                self.dimensions.write_fields(f)?;
                 for member in &c.members {
                     writeln!(f, "  {member}")?;
                 }
@@ -203,6 +232,7 @@ impl fmt::Display for CanvasShape {
             ShapeKind::SqlTable(t) => {
                 writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
                 writeln!(f, "  shape: sql-table")?;
+                self.dimensions.write_fields(f)?;
                 for column in &t.columns {
                     writeln!(f, "  {column}")?;
                 }

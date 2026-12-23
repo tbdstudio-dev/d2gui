@@ -87,8 +87,10 @@ impl TextShape {
         f: &mut fmt::Formatter<'_>,
         id: &str,
         content: &str,
+        dimensions: super::Dimensions,
     ) -> fmt::Result {
         let mut fields = self.style.fields();
+        fields.extend(dimensions.fields());
         if let Some(pos) = &self.near {
             fields.insert(0, format!("near: {pos}"));
         }

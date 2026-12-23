@@ -87,6 +87,7 @@ pub(super) fn scroll_shape_editor_body(
 pub(super) fn sync_editor_to_canvas_shape(
     mut commands: Commands,
     ed_q: Query<&ShapeEditorWindow>,
+    sizes: Query<(&super::dimensions::Axis, &ImeInputBox)>,
     fields_q: Query<(
         &EditorField,
         Option<&ImeInputBox>,
@@ -103,68 +104,70 @@ pub(super) fn sync_editor_to_canvas_shape(
         return;
     };
     let mut draft = before.clone();
-    let super::ShapeKind::Basic(shape) = &mut draft.kind else {
-        return;
-    };
-    let mut fill_on = false;
-    let mut fill_hex = None;
-    let mut stroke_on = false;
-    let mut stroke_hex = None;
+    if let Ok(dims) = super::dimensions::read(&sizes, &draft.kind) {
+        draft.dimensions = dims;
+    }
+    if let super::ShapeKind::Basic(shape) = &mut draft.kind {
+        let mut fill_on = false;
+        let mut fill_hex = None;
+        let mut stroke_on = false;
+        let mut stroke_hex = None;
 
-    for (field, input, toggle, color, slider) in &fields_q {
-        match field {
-            EditorField::Label => {
-                if let Some(b) = input {
-                    let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
-                    if !trimmed.is_empty() {
-                        draft.label = trimmed;
+        for (field, input, toggle, color, slider) in &fields_q {
+            match field {
+                EditorField::Label => {
+                    if let Some(b) = input {
+                        let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
+                        if !trimmed.is_empty() {
+                            draft.label = trimmed;
+                        }
                     }
                 }
-            }
-            EditorField::Icon => {
-                if let Some(b) = input {
-                    let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
-                    shape.icon = (!trimmed.is_empty()).then_some(trimmed);
+                EditorField::Icon => {
+                    if let Some(b) = input {
+                        let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
+                        shape.icon = (!trimmed.is_empty()).then_some(trimmed);
+                    }
                 }
-            }
-            EditorField::FillToggle => fill_on = toggle.is_some_and(|t| t.is_on),
-            EditorField::FillPicker => {
-                fill_hex = color.map(|c| c.color.to_rgba().to_hex_string());
-            }
-            EditorField::StrokeToggle => stroke_on = toggle.is_some_and(|t| t.is_on),
-            EditorField::StrokePicker => {
-                stroke_hex = color.map(|c| c.color.to_rgba().to_hex_string());
-            }
-            EditorField::StrokeWidthSlider => {
-                if let Some(s) = slider {
-                    let v = s.current.round() as u8;
-                    shape.style.stroke_width = (v > 0).then_some(v);
+                EditorField::FillToggle => fill_on = toggle.is_some_and(|t| t.is_on),
+                EditorField::FillPicker => {
+                    fill_hex = color.map(|c| c.color.to_rgba().to_hex_string());
                 }
-            }
-            EditorField::StrokeDashSlider => {
-                if let Some(s) = slider {
-                    let v = s.current.round() as u8;
-                    shape.style.stroke_dash = (v > 0).then_some(v);
+                EditorField::StrokeToggle => stroke_on = toggle.is_some_and(|t| t.is_on),
+                EditorField::StrokePicker => {
+                    stroke_hex = color.map(|c| c.color.to_rgba().to_hex_string());
                 }
-            }
-            EditorField::RadiusSlider => {
-                if let Some(s) = slider {
-                    let v = s.current.round() as u8;
-                    shape.style.border_radius = (v > 0).then_some(v);
+                EditorField::StrokeWidthSlider => {
+                    if let Some(s) = slider {
+                        let v = s.current.round() as u8;
+                        shape.style.stroke_width = (v > 0).then_some(v);
+                    }
                 }
-            }
-            EditorField::ShadowToggle => {
-                shape.style.shadow = toggle.is_some_and(|t| t.is_on);
-            }
-            EditorField::ThreeDToggle => {
-                shape.style.three_d = toggle.is_some_and(|t| t.is_on);
+                EditorField::StrokeDashSlider => {
+                    if let Some(s) = slider {
+                        let v = s.current.round() as u8;
+                        shape.style.stroke_dash = (v > 0).then_some(v);
+                    }
+                }
+                EditorField::RadiusSlider => {
+                    if let Some(s) = slider {
+                        let v = s.current.round() as u8;
+                        shape.style.border_radius = (v > 0).then_some(v);
+                    }
+                }
+                EditorField::ShadowToggle => {
+                    shape.style.shadow = toggle.is_some_and(|t| t.is_on);
+                }
+                EditorField::ThreeDToggle => {
+                    shape.style.three_d = toggle.is_some_and(|t| t.is_on);
+                }
             }
         }
-    }
 
-    shape.style.fill = if fill_on { fill_hex } else { None };
-    shape.style.stroke = if stroke_on { stroke_hex } else { None };
-    shape.style.sanitize_for_kind(&shape.kind);
+        shape.style.fill = if fill_on { fill_hex } else { None };
+        shape.style.stroke = if stroke_on { stroke_hex } else { None };
+        shape.style.sanitize_for_kind(&shape.kind);
+    }
     if draft != *before {
         commands.queue(|world: &mut World| {
             let mut q = world.query_filtered::<&mut Node, With<super::ShapeEditorErrorText>>();

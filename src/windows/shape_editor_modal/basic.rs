@@ -110,6 +110,15 @@ pub(super) fn spawn(
                                     match (&mut sh.kind, next) {
                                         (ShapeKind::Basic(current), ShapeKind::Basic(next)) => {
                                             current.kind = next.kind;
+                                            if matches!(
+                                                current.kind,
+                                                super::BasicShapeKind::Circle
+                                                    | super::BasicShapeKind::Square
+                                            ) && sh.dimensions.width.is_some()
+                                                && sh.dimensions.width != sh.dimensions.height
+                                            {
+                                                sh.dimensions.height = None;
+                                            }
                                             current.style.sanitize_for_kind(&current.kind);
                                         }
                                         (_, next) => {

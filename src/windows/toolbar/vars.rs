@@ -18,7 +18,7 @@ pub struct ToolbarThemeLabel;
 #[derive(Component)]
 pub struct ToolbarEngineLabel;
 
-pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment) {
+pub(super) fn spawn_style_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment) {
     spawn_icon_tool_button(
         row,
         env,
@@ -28,7 +28,7 @@ pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment)
     .insert(VarsSketchBtn)
     .observe(on_sketch_btn_click);
 
-    // 1. Theme 下拉選單（20 個選項自動支援最大高度 260px 與滾輪捲動）
+    // Theme 下拉選單（20 個選項自動支援最大高度 260px 與滾輪捲動）
     spawn_dropdown_with_trigger(
         row,
         env,
@@ -48,8 +48,9 @@ pub fn spawn_vars_controls(row: &mut ChildSpawnerCommands, env: &VutEnvironment)
             }
         },
     );
+}
 
-    // 2. Layout Engine 下拉選單
+pub(super) fn spawn_engine_control(row: &mut ChildSpawnerCommands, env: &VutEnvironment) {
     let engines = [
         D2LayoutEngine::Dagre,
         D2LayoutEngine::Elk,

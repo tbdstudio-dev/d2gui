@@ -2,7 +2,7 @@ use super::{
     ArrowNode, CanvasShape,
     arrow::{ArrowDirection, ArrowHeadAssets, ArrowStyle, CanvasArrow, spawn_styled_arrow},
     document::ArrowData,
-    shape::{ClassMember, ShapeKind, SqlColumn, TextFormat, TextShape, TextStyle},
+    shape::{ClassMember, Dimensions, ShapeKind, SqlColumn, TextFormat, TextShape, TextStyle},
     spawn_draggable_shape,
 };
 use bevy::prelude::*;
@@ -177,7 +177,17 @@ fn read_text_style(style: &mut TextStyle, key: &str, raw: &str) {
         }
     }
 }
-fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
+fn read_dimension(dims: &mut Dimensions, key: &str, raw: &str) -> Option<()> {
+    let field = match key {
+        "width" => &mut dims.width,
+        "height" => &mut dims.height,
+        _ => return Some(()),
+    };
+    *field = Some(value(raw).parse::<u32>().ok().filter(|&n| n > 0)?);
+    Some(())
+}
+
+fn parse_shape(id: &str, rhs: &str, mut dims: Dimensions) -> Option<CanvasShape> {
     let rhs = rhs.trim();
     let string = block_string(rhs);
     let (label, body) = block(string.map_or(rhs, |(_, _, rest)| rest));
@@ -188,6 +198,9 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
         .filter_map(|line| line.split_once(':'))
         .map(|(k, v)| (k.trim(), v.trim()))
         .collect();
+    for &(key, raw) in &entries {
+        read_dimension(&mut dims, key, raw)?;
+    }
     let kind = entries
         .iter()
         .find(|(k, _)| *k == "shape")
@@ -222,7 +235,7 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
                 }
             }
         }
-        return CanvasShape::new(
+        let mut shape = CanvasShape::new(
             id.into(),
             content,
             ShapeKind::Text(TextShape {
@@ -231,6 +244,8 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
                 style,
             }),
         );
+        shape.dimensions = dims;
+        return Some(shape);
     }
     let mut shape = CanvasShape::new(
         id.into(),
@@ -258,7 +273,7 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
         }
     } else {
         for (key, rhs) in entries {
-            if key == "shape" || key.starts_with("style.") || key == "icon" {
+            if matches!(key, "shape" | "icon" | "width" | "height") || key.starts_with("style.") {
                 continue;
             }
             let (ty, attrs) = block(rhs);
@@ -282,7 +297,8 @@ fn parse_shape(id: &str, rhs: &str) -> CanvasShape {
             }
         }
     }
-    shape
+    shape.dimensions = dims;
+    Some(shape)
 }
 
 // Resolve source paths separately from the stable, globally unique canvas IDs.
@@ -416,9 +432,14 @@ impl Parser {
             } else {
                 format!("{scope}.{head}")
             };
+            if let Some((owner, key @ ("width" | "height"))) = path.rsplit_once('.') {
+                let i = self.ensure(owner)?;
+                read_dimension(&mut self.graph.shapes[i].dimensions, key, rhs)?;
+                continue;
+            }
             let i = self.ensure(&path)?;
             let current = &self.graph.shapes[i];
-            let mut shape = parse_shape(head.rsplit('.').next()?, rhs);
+            let mut shape = parse_shape(head.rsplit('.').next()?, rhs, current.dimensions)?;
             shape.id = current.id.clone();
             shape.parent_id = current.parent_id.clone();
             let nested = matches!(shape.kind, ShapeKind::Basic(_));
@@ -564,4 +585,29 @@ fn mixed_class_members_keep_order_and_basic_shapes_keep_kind() {
     for shape in graph.shapes {
         assert_eq!(parse(&shape.to_string()).unwrap().shapes, vec![shape]);
     }
+}
+
+#[test]
+fn dimensions_round_trip_without_becoming_children_or_members() {
+    for kind in ["rectangle", "oval", "class", "sql-table", "text"] {
+        let source = format!("a: test {{ shape: {kind}; width: 235; height: 110 }}");
+        let graph = parse(&source).unwrap();
+        assert_eq!(graph.shapes.len(), 1);
+        let shape = &graph.shapes[0];
+        assert_eq!(shape.dimensions.width, Some(235));
+        assert_eq!(shape.dimensions.height, Some(110));
+        assert_eq!(
+            shape.size,
+            CanvasShape::new(default(), default(), shape.kind.clone()).size
+        );
+        let code = shape.to_string();
+        assert_eq!(code.matches("width:").count(), 1);
+        assert_eq!(code.matches("height:").count(), 1);
+        assert_eq!(parse(&code).unwrap().shapes, graph.shapes);
+    }
+    let graph = parse("group: { child: { shape: circle } }\ngroup.child.height: 180").unwrap();
+    assert_eq!(graph.shapes.len(), 2);
+    assert_eq!(graph.shapes[1].dimensions.height, Some(180));
+    assert_eq!(graph.shapes[1].size, super::shape::DEFAULT_SHAPE_SIZE);
+    assert!(!graph.shapes[1].to_string().contains("width:"));
 }
