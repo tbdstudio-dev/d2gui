@@ -191,3 +191,94 @@ impl fmt::Display for CanvasVars {
         write!(f, "}}")
     }
 }
+
+pub(crate) const HAND_LIMIT: usize = 24;
+
+#[derive(Clone)]
+pub enum VariableEdit {
+    Add(D2Var),
+    Replace(String, D2Var),
+    Remove(String),
+}
+
+impl VariableEdit {
+    pub(crate) fn updated(
+        &self,
+        current: &CanvasVars,
+        source: &str,
+    ) -> Result<CanvasVars, &'static str> {
+        let mut next = current.clone();
+        let old = match self {
+            Self::Add(_) => None,
+            Self::Replace(key, _) | Self::Remove(key) => Some(key),
+        };
+        let item = match self {
+            Self::Add(v) | Self::Replace(_, v) => Some(v),
+            Self::Remove(_) => None,
+        };
+        if let Some(v) = item {
+            if v.key.is_empty()
+                || v.key == "d2-config"
+                || v.key.starts_with(|c: char| c.is_ascii_digit())
+                || !v
+                    .key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return Err("Use a name like server_name");
+            }
+            if old != Some(&v.key) && current.vars.iter().any(|x| x.key == v.key) {
+                return Err("Name already exists");
+            }
+            if v.value.trim().is_empty() || v.value.contains(['\n', '\r']) {
+                return Err("Enter a single-line value");
+            }
+        }
+        if let Some(key) = old {
+            if item.is_none_or(|v| v.key != *key) && source.contains(&format!("${{{key}}}")) {
+                return Err("In use: remove references first");
+            }
+            let i = next
+                .vars
+                .iter()
+                .position(|x| x.key == *key)
+                .ok_or("Variable no longer exists")?;
+            if let Some(v) = item {
+                next.vars[i] = v.clone();
+            } else {
+                next.vars.remove(i);
+            }
+        } else if let Some(v) = item {
+            if next.vars.len() >= HAND_LIMIT {
+                return Err("24 card limit");
+            }
+            next.vars.push(v.clone());
+        }
+        if !next.is_empty() && super::import::source_vars(&next.to_string()).as_ref() != Some(&next)
+        {
+            return Err("Check value or add double quotes");
+        }
+        Ok(next)
+    }
+}
+
+#[test]
+fn hand_limit_allows_replacement_and_reuse() {
+    use VariableEdit::*;
+    let mut vars = CanvasVars::default();
+    vars.set_d2_config("theme-id", "3");
+    for i in 0..HAND_LIMIT {
+        vars = Add(D2Var::new(format!("v{i}"), "1"))
+            .updated(&vars, "")
+            .unwrap();
+    }
+    let extra = Add(D2Var::new("extra", "2"));
+    assert!(extra.updated(&vars, "").is_err());
+    vars = Replace("v0".into(), D2Var::new("v0", "3"))
+        .updated(&vars, "${v0}")
+        .unwrap();
+    vars = Remove("v1".into()).updated(&vars, "${v11}").unwrap();
+    vars = extra.updated(&vars, "").unwrap();
+    assert_eq!(vars.vars.len(), HAND_LIMIT);
+    assert_eq!(vars.get_d2_config("theme-id"), Some("3"));
+}

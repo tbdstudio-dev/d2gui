@@ -850,3 +850,25 @@ fn default_engine_removes_only_the_explicit_layout_engine() {
     Redo.apply(&mut w);
     assert_eq!(w.resource::<D2SourceState>().code, original);
 }
+
+#[test]
+fn variable_history_and_reference_guard() {
+    use vars::VariableEdit::*;
+    let mut w = setup();
+    w.resource_mut::<D2SourceState>().code = "# keep\na -> b: \"${server}\"".into();
+    Variable(Add(D2Var::new("server", "API"))).apply(&mut w);
+    let code = w.resource::<D2SourceState>().code.clone();
+    assert!(code.contains("server: API"));
+    Variable(Remove("server".into())).apply(&mut w);
+    Variable(Replace("server".into(), D2Var::new("other", "API"))).apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Variable(Replace("server".into(), D2Var::new("server", "DB"))).apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("server: DB"));
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Undo.apply(&mut w);
+    assert_eq!(
+        w.resource::<D2SourceState>().code,
+        "# keep\na -> b: \"${server}\""
+    );
+}

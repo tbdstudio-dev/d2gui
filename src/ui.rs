@@ -1,5 +1,6 @@
 pub(crate) mod color;
 pub mod dropdown;
+pub(crate) mod hand;
 
 use crate::app::{MainCamera, setup_core};
 use crate::windows::about::{AboutPlugin, AboutWindow, ToggleAboutWindow};
@@ -24,6 +25,7 @@ impl Plugin for WorkspaceUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             dropdown::DropdownPlugin,
+            hand::HandPlugin,
             AboutPlugin,
             ToolbarPlugin,
             D2SourceCodePlugin,

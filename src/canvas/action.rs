@@ -33,6 +33,7 @@ pub enum CanvasAction {
     DeleteShape(Entity),
     DeleteArrow(Entity),
     Layout(LayoutSettings),
+    Variable(vars::VariableEdit),
     Theme(u32),
     Engine(Option<D2LayoutEngine>),
     ToggleSketch,
@@ -152,6 +153,22 @@ impl CanvasAction {
             return;
         }
         match self {
+            Variable(edit) => {
+                let before = CanvasDocument::capture(world);
+                let old = before.vars.clone().unwrap_or_default();
+                let Ok(next) = edit.updated(&old, &before.source) else {
+                    return;
+                };
+                if old == next {
+                    return;
+                }
+                let Ok(code) = variable_source(&before.source, &old, &next) else {
+                    return;
+                };
+                h.push(Entry::Document(Box::new(before)));
+                set_component(world, (!next.is_empty()).then_some(next));
+                write_source(world, code);
+            }
             Undo | Redo => travel(world, h, matches!(self, Redo)),
             Move { id, from, to } => {
                 if from == to {
@@ -343,6 +360,32 @@ fn set_component<T: Component>(world: &mut World, value: Option<T>) {
         _ => {}
     }
 }
+// Preserve the rest of the source, including comments and hand-written D2.
+pub(crate) fn variable_source(
+    source: &str,
+    old: &CanvasVars,
+    next: &CanvasVars,
+) -> Result<String, &'static str> {
+    let block = next.to_string();
+    if old.is_empty() {
+        return Ok(if source.is_empty() {
+            block
+        } else {
+            format!("{block}\n{source}")
+        });
+    }
+    let previous = old.to_string();
+    let Some((left, right)) = source.split_once(&previous) else {
+        return Err("Edit custom vars in Source");
+    };
+    let right = if block.is_empty() {
+        right.strip_prefix('\n').unwrap_or(right)
+    } else {
+        right
+    };
+    Ok(format!("{left}{block}{right}"))
+}
+
 fn sync_source(world: &mut World) {
     let mut dirs = world.query::<&LayoutSettings>();
     let mut vars = world.query::<&CanvasVars>();

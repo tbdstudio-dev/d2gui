@@ -250,6 +250,7 @@ pub(crate) fn detect_arrow_click(
         Or<(
             With<vut::docking::window::SubWindowState>,
             With<crate::ui::TopBar>,
+            With<crate::ui::hand::HandControl>,
         )>,
     >,
     root: Query<&super::LayoutSettings>,

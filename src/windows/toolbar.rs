@@ -166,7 +166,7 @@ pub fn spawn_toolbar_window(
                         row,
                         env,
                         icon!("trash-2"),
-                        "Delete shapes or connections (Esc to exit)",
+                        "Delete shapes, connections or variable cards (Esc to exit)",
                     )
                     .insert(DeleteToolBtn)
                     .observe(on_tool_click);
