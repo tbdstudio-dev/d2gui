@@ -1,6 +1,6 @@
 [package]
 name = "d2gui"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -8,7 +8,7 @@ parley = { version = "0.11", default-features = false, features = ["std"] }
 bevy = { version = "0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_winit", "web", "webgpu",
     "keyboard", "mouse", "touch", "sprite_picking", "bevy_gizmos_render",
-    "png", "jpeg", "webp", "debug", "bevy_log",
+    "png", "jpeg", "webp", "bevy_log",
 ] }
 vut = { version = "0.3.0", default-features = false, features = [
     "std",
@@ -45,3 +45,12 @@ web-sys = { version = "0.3", features = [
     "HtmlAnchorElement",
 ] }
 wasm-tracing = "2.1"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false
