@@ -1,8 +1,9 @@
+use crate::ui::color::{self, Paint};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use vut::widgets::slider::{SliderFill, SliderThumb, SliderValueText};
-use vut::{ColorPickerState, SliderState, ToggleSwitchState};
+use vut::{SliderState, ToggleSwitchState};
 
 use crate::canvas::CanvasShape;
 
@@ -11,17 +12,21 @@ use crate::ime_input::ImeInputBox;
 use super::{EditorField, ShapeEditorScrollBody, ShapeEditorWindow};
 
 pub(super) fn sync_shape_editor_readouts(
-    slider_q: Query<(Entity, &SliderState), Changed<SliderState>>,
+    slider_q: Query<(Entity, &SliderState, Has<super::FontSizeSlider>), Changed<SliderState>>,
     children_q: Query<&Children>,
     mut text_q: Query<&mut Text, With<SliderValueText>>,
     mut fill_q: Query<&mut Node, (With<SliderFill>, Without<SliderThumb>)>,
     mut thumb_q: Query<&mut Node, (With<SliderThumb>, Without<SliderFill>)>,
 ) {
-    for (slider_ent, state) in &slider_q {
+    for (slider_ent, state, font) in &slider_q {
         let span = (state.max - state.min).max(f32::EPSILON);
         let ratio = ((state.current - state.min) / span).clamp(0.0, 1.0);
         let pct = ratio * 100.0;
-        let formatted_val = format!("{:.0}", state.current.round());
+        let formatted_val = if font && state.current.round() == super::AUTO_FONT {
+            "Auto".into()
+        } else {
+            format!("{:.0}", state.current.round())
+        };
 
         let mut stack = vec![slider_ent];
         while let Some(curr) = stack.pop() {
@@ -84,7 +89,26 @@ pub(super) fn scroll_shape_editor_body(
     }
 }
 
+pub(super) fn read_appearance(
+    draft: &mut CanvasShape,
+    colors: &color::Fields,
+    sizes: &Query<&SliderState, With<super::FontSizeSlider>>,
+) -> Result<(), &'static str> {
+    if let Ok(slider) = sizes.single() {
+        let size = slider.current.round() as u8;
+        draft.font.size = (size >= 8).then_some(size);
+    }
+    draft.font.color = color::read(colors, Paint::Font)?;
+    if let super::ShapeKind::Basic(shape) = &mut draft.kind {
+        shape.style.fill = color::read(colors, Paint::Fill)?;
+        shape.style.stroke = color::read(colors, Paint::Stroke)?;
+    }
+    Ok(())
+}
+
 pub(super) fn sync_editor_to_canvas_shape(
+    colors: color::Fields,
+    font_size: Query<&SliderState, With<super::FontSizeSlider>>,
     mut commands: Commands,
     ed_q: Query<&ShapeEditorWindow>,
     sizes: Query<(&super::dimensions::Axis, &ImeInputBox)>,
@@ -92,7 +116,6 @@ pub(super) fn sync_editor_to_canvas_shape(
         &EditorField,
         Option<&ImeInputBox>,
         Option<&ToggleSwitchState>,
-        Option<&ColorPickerState>,
         Option<&SliderState>,
     )>,
     shapes: Query<&CanvasShape>,
@@ -107,13 +130,12 @@ pub(super) fn sync_editor_to_canvas_shape(
     if let Ok(dims) = super::dimensions::read(&sizes, &draft.kind) {
         draft.dimensions = dims;
     }
+    // Keep the last valid preview while the user is typing a partial HEX value.
+    if read_appearance(&mut draft, &colors, &font_size).is_err() {
+        return;
+    }
     if let super::ShapeKind::Basic(shape) = &mut draft.kind {
-        let mut fill_on = false;
-        let mut fill_hex = None;
-        let mut stroke_on = false;
-        let mut stroke_hex = None;
-
-        for (field, input, toggle, color, slider) in &fields_q {
+        for (field, input, toggle, slider) in &fields_q {
             match field {
                 EditorField::Label => {
                     if let Some(b) = input {
@@ -128,14 +150,6 @@ pub(super) fn sync_editor_to_canvas_shape(
                         let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
                         shape.icon = (!trimmed.is_empty()).then_some(trimmed);
                     }
-                }
-                EditorField::FillToggle => fill_on = toggle.is_some_and(|t| t.is_on),
-                EditorField::FillPicker => {
-                    fill_hex = color.map(|c| c.color.to_rgba().to_hex_string());
-                }
-                EditorField::StrokeToggle => stroke_on = toggle.is_some_and(|t| t.is_on),
-                EditorField::StrokePicker => {
-                    stroke_hex = color.map(|c| c.color.to_rgba().to_hex_string());
                 }
                 EditorField::StrokeWidthSlider => {
                     if let Some(s) = slider {
@@ -164,8 +178,6 @@ pub(super) fn sync_editor_to_canvas_shape(
             }
         }
 
-        shape.style.fill = if fill_on { fill_hex } else { None };
-        shape.style.stroke = if stroke_on { stroke_hex } else { None };
         shape.style.sanitize_for_kind(&shape.kind);
     }
     if draft != *before {

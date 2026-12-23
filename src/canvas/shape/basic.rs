@@ -67,10 +67,13 @@ impl BasicShape {
         id: &str,
         escaped: &str,
         dimensions: super::Dimensions,
+        font: &super::LabelFont,
     ) -> fmt::Result {
         let has_custom_kind = self.kind != BasicShapeKind::Rectangle;
         let has_icon = self.icon.as_deref().is_some_and(|s| !s.trim().is_empty());
         let compact = self.style.is_empty()
+            && font.size.is_none()
+            && font.color.is_none()
             && !has_icon
             && self.layout.explicit().is_none()
             && dimensions == super::Dimensions::default();
@@ -97,6 +100,7 @@ impl BasicShape {
             writeln!(f, "  shape: {}", self.kind.as_d2())?;
         }
         dimensions.write_fields(f)?;
+        font.write_fields(f)?;
         if let Some(ref icon_url) = self.icon {
             let trimmed = icon_url.trim();
             if !trimmed.is_empty() {

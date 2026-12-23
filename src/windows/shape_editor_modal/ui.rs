@@ -2,12 +2,13 @@ use super::ShapeEditorErrorText;
 use super::ShapeKind;
 use crate::canvas::{CanvasShape, OpenShapeEditorEvent};
 use crate::ui::UiRootEntity;
+use crate::ui::color::{self, Paint};
 use crate::windows::safe_despawn;
 use bevy::picking::events::PointerDrag;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
-use vut::{GlassSurface, ThemedStyle, UiButton, VutEnvironment, Widget};
+use vut::{GlassSurface, HasModifier, Slider, ThemedStyle, UiButton, VutEnvironment, Widget};
 use vut_core::TextRole;
 
 use super::{
@@ -103,9 +104,12 @@ pub(super) fn on_open_shape_editor(
                 parent_dropdown(win, &env, shape_ent, choices, selected);
             }
             super::dimensions::spawn(win, &env, shape.dimensions);
+            if !matches!(shape.kind, ShapeKind::Basic(_)) {
+                spawn_font(win, &env, shape);
+            }
             match &shape.kind {
                 ShapeKind::Basic(b) => {
-                    super::basic::spawn(win, &env, &shape.label, b, shape.is_container(), shape_ent)
+                    super::basic::spawn(win, &env, shape, b, shape.is_container(), shape_ent)
                 }
                 ShapeKind::Text(t) => super::text::spawn(win, &env, shape, t, max_win_h),
                 ShapeKind::Class(c) => super::class::spawn(win, &env, &shape.label, c, max_win_h),
@@ -116,6 +120,27 @@ pub(super) fn on_open_shape_editor(
             spawn_editor_footer(win, &env);
         });
     });
+}
+
+pub(super) fn spawn_font(
+    parent: &mut ChildSpawnerCommands,
+    env: &VutEnvironment,
+    shape: &CanvasShape,
+) {
+    let slider = Slider::new("Font size")
+        .min(super::AUTO_FONT)
+        .max(100.)
+        .initial_value(shape.font.size.map(f32::from).unwrap_or(super::AUTO_FONT))
+        .decimals(0)
+        .with_label(true)
+        .with_value_readout(true)
+        .width(Val::Percent(100.))
+        .spawn(parent, env);
+    parent
+        .commands()
+        .entity(slider)
+        .insert(super::FontSizeSlider);
+    color::spawn(parent, Paint::Font, shape.font.color.as_deref());
 }
 
 fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment, title: &str) {

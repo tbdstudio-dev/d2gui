@@ -1,3 +1,4 @@
+pub(crate) mod color;
 pub mod dropdown;
 
 use crate::app::{MainCamera, setup_core};
@@ -37,6 +38,7 @@ impl Plugin for WorkspaceUiPlugin {
             (close_workspace_windows, sync_window_toggles).chain(),
         )
         .add_systems(PreStartup, spawn_workspace_ui.after(setup_core))
+        .add_systems(Update, color::sync)
         .add_systems(Update, crate::windows::d2_svg::sync_d2_svg_on_window_resize);
     }
 }

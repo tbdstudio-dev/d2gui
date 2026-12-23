@@ -1,3 +1,4 @@
+use crate::ui::color::{self, Paint};
 mod systems;
 mod ui;
 
@@ -10,7 +11,7 @@ use crate::windows::{BlockingModal, safe_despawn};
 
 use systems::{
     block_enter_when_arrow_editor_open, enforce_single_line_arrow_label, scroll_arrow_editor_body,
-    sync_arrow_editor_readouts, sync_editor_to_canvas_arrow,
+    sync_editor_to_canvas_arrow,
 };
 use ui::on_open_arrow_editor;
 
@@ -23,8 +24,6 @@ pub struct ArrowEditorWindow {
 #[derive(Component, Clone, Copy)]
 pub(super) enum ArrowEditorField {
     Label,
-    StrokeToggle,
-    StrokePicker,
     StrokeWidthSlider,
     AnimatedToggle,
 }
@@ -59,11 +58,7 @@ impl Plugin for ArrowEditorPlugin {
             .add_systems(PreUpdate, block_enter_when_arrow_editor_open)
             .add_systems(
                 Update,
-                (
-                    scroll_arrow_editor_body,
-                    sync_arrow_editor_readouts,
-                    sync_editor_to_canvas_arrow,
-                ),
+                (scroll_arrow_editor_body, sync_editor_to_canvas_arrow),
             )
             .add_systems(PostUpdate, enforce_single_line_arrow_label);
     }
@@ -81,10 +76,14 @@ pub(super) fn format_chain_preview(arrow: &CanvasArrow) -> String {
 
 fn on_save_arrow_editor(
     _trigger: On<SaveArrowEditorEvent>,
+    colors: color::Fields,
     mut commands: Commands,
     ed_q: Query<Entity, With<ArrowEditorWindow>>,
     mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
+    if color::read(&colors, Paint::Stroke).is_err() {
+        return;
+    }
     close_all_dropdowns(&mut portal_q, None);
     for win_ent in &ed_q {
         commands.queue(CanvasAction::Save);

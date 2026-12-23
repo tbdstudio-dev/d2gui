@@ -552,13 +552,13 @@ fn text_style_round_trip_and_history() {
         let ShapeKind::Text(t) = &mut next.kind else {
             panic!()
         };
-        assert_eq!(t.style.font_color.as_deref(), Some("#cc3344"));
-        assert_eq!(t.style.font_size, Some(28));
+        assert_eq!(next.font.color.as_deref(), Some("#cc3344"));
+        assert_eq!(next.font.size, Some(28));
         assert_eq!(t.style.bold, Some(true));
         assert_eq!(t.style.italic, Some(false));
         assert_eq!(t.style.underline, Some(true));
-        t.style.font_size = Some(42);
-        t.style.font_color = None;
+        next.font.size = Some(42);
+        next.font.color = None;
         PreviewShape(e, next.clone()).apply(&mut w);
         Save.apply(&mut w);
         Undo.apply(&mut w);
@@ -591,7 +591,7 @@ fn block_languages_round_trip_without_parsing_their_contents_as_d2() {
         };
         text.format = TextFormat::Block(tag.into());
         text.near = Some("bottom-left".into());
-        text.style.font_size = Some(18);
+        note.font.size = Some(18);
         let code = note.to_string();
         Import(import::parse(&code).unwrap()).apply(&mut w);
         let e = shape(&mut w, "note").0;

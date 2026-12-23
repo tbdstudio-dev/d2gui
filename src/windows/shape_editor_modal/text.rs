@@ -8,11 +8,7 @@ use crate::ime_input::{ImeInputOptions, spawn_ime_input_with_options};
 use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use vut::{
-    BodyText, ColorPicker, ColorPickerState, HasModifier, Slider, SliderState, ToggleSwitch,
-    ToggleSwitchState, VutEnvironment, Widget,
-};
-use vut_core::OklchColor;
+use vut::{BodyText, ToggleSwitch, ToggleSwitchState, VutEnvironment, Widget};
 
 #[derive(Component)]
 pub(super) struct Draft {
@@ -22,22 +18,14 @@ pub(super) struct Draft {
 
 #[derive(Component)]
 enum Control {
-    Color,
     Bold,
     Italic,
     Underline,
 }
-#[derive(Component)]
-struct FontSizeSlider;
-#[derive(Component)]
-struct FontPalette(String);
-
 #[derive(SystemParam)]
 pub(super) struct Inputs<'w, 's> {
     content: Query<'w, 's, (&'static Draft, &'static ImeInputBox)>,
     toggles: Query<'w, 's, (&'static Control, &'static ToggleSwitchState)>,
-    sizes: Query<'w, 's, &'static SliderState, With<FontSizeSlider>>,
-    colors: Query<'w, 's, (&'static FontPalette, &'static ColorPickerState)>,
 }
 impl Inputs<'_, '_> {
     pub fn read(&self, shape: &CanvasShape) -> Result<CanvasShape, String> {
@@ -52,28 +40,11 @@ impl Inputs<'_, '_> {
         let mut next = shape.clone();
         let mut text = draft.text.clone();
         let style = &mut text.style;
-        if let Ok(slider) = self.sizes.single() {
-            let size = slider.current.round() as u8;
-            if size != style.font_size.unwrap_or(16) {
-                style.font_size = Some(size);
-            }
-        }
         for (field, toggle) in &self.toggles {
             let flag = match field {
                 Control::Bold => &mut style.bold,
                 Control::Italic => &mut style.italic,
                 Control::Underline => &mut style.underline,
-                Control::Color => {
-                    if !toggle.is_on {
-                        style.font_color = None;
-                    } else if let Ok((initial, picker)) = self.colors.single() {
-                        let hex = picker.color.to_rgba().to_hex_string();
-                        if style.font_color.is_none() || hex != initial.0 {
-                            style.font_color = Some(hex);
-                        }
-                    }
-                    continue;
-                }
             };
             if toggle.is_on != flag.unwrap_or(false) {
                 *flag = Some(toggle.is_on);
@@ -323,16 +294,6 @@ pub(super) fn spawn(
 
 fn spawn_style(win: &mut ChildSpawnerCommands, env: &VutEnvironment, text: &TextShape) {
     let style = &text.style;
-    let size = Slider::new("Font size")
-        .min(8.)
-        .max(100.)
-        .initial_value(style.font_size.unwrap_or(16) as f32)
-        .decimals(0)
-        .with_label(true)
-        .with_value_readout(true)
-        .width(Val::Percent(100.))
-        .spawn(win, env);
-    win.commands().entity(size).insert(FontSizeSlider);
     win.spawn(Node {
         width: Val::Percent(100.),
         justify_content: JustifyContent::SpaceBetween,
@@ -340,7 +301,6 @@ fn spawn_style(win: &mut ChildSpawnerCommands, env: &VutEnvironment, text: &Text
     })
     .with_children(|row| {
         for (key, label, on) in [
-            (Control::Color, "Custom color", style.font_color.is_some()),
             (Control::Bold, "Bold", style.bold.unwrap_or(false)),
             (Control::Italic, "Italic", style.italic.unwrap_or(false)),
             (
@@ -353,12 +313,4 @@ fn spawn_style(win: &mut ChildSpawnerCommands, env: &VutEnvironment, text: &Text
             row.commands().entity(id).insert(key);
         }
     });
-    let initial = super::basic::parse_hex_to_oklch(
-        style.font_color.as_deref(),
-        OklchColor::new(0.65, 0.18, 255.),
-    );
-    let color = ColorPicker::new("Font color", initial).spawn(win, env);
-    win.commands()
-        .entity(color)
-        .insert(FontPalette(initial.to_rgba().to_hex_string()));
 }

@@ -87,7 +87,34 @@ pub struct CanvasShape {
     pub parent_id: Option<String>,
     pub kind: ShapeKind,
     pub dimensions: Dimensions,
+    pub font: LabelFont,
     pub size: Vec2,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabelFont {
+    pub size: Option<u8>,
+    pub color: Option<String>,
+}
+
+impl LabelFont {
+    fn fields(&self) -> Vec<String> {
+        let mut fields = Vec::new();
+        if let Some(size) = self.size {
+            fields.push(format!("style.font-size: {size}"));
+        }
+        if let Some(color) = &self.color {
+            fields.push(format!("style.font-color: {color:?}"));
+        }
+        fields
+    }
+
+    fn write_fields(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for field in self.fields() {
+            writeln!(f, "  {field}")?;
+        }
+        Ok(())
+    }
 }
 
 /// Optional D2 output dimensions, independent of the canvas card size.
@@ -153,6 +180,7 @@ impl CanvasShape {
             parent_id: None,
             kind,
             dimensions: default(),
+            font: default(),
             size,
         }
     }
@@ -219,12 +247,17 @@ impl fmt::Display for CanvasShape {
         let escaped = self.label.replace('"', "\\\"");
 
         match &self.kind {
-            ShapeKind::Text(t) => return t.write_d2(f, &self.id, &self.label, self.dimensions),
-            ShapeKind::Basic(b) => return b.write_d2(f, &self.id, &escaped, self.dimensions),
+            ShapeKind::Text(t) => {
+                return t.write_d2(f, &self.id, &self.label, self.dimensions, &self.font);
+            }
+            ShapeKind::Basic(b) => {
+                return b.write_d2(f, &self.id, &escaped, self.dimensions, &self.font);
+            }
             ShapeKind::Class(c) => {
                 writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
                 writeln!(f, "  shape: class")?;
                 self.dimensions.write_fields(f)?;
+                self.font.write_fields(f)?;
                 for member in &c.members {
                     writeln!(f, "  {member}")?;
                 }
@@ -233,6 +266,7 @@ impl fmt::Display for CanvasShape {
                 writeln!(f, "{}: \"{}\" {{", self.id, escaped)?;
                 writeln!(f, "  shape: sql-table")?;
                 self.dimensions.write_fields(f)?;
+                self.font.write_fields(f)?;
                 for column in &t.columns {
                     writeln!(f, "  {column}")?;
                 }

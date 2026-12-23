@@ -87,6 +87,23 @@
       };
     })();
 
+    // The native picker returns only to the field that opened it.
+    let pendingColor = null;
+    const picker = document.createElement("input");
+    picker.type = "color";
+    picker.hidden = true;
+    document.body.append(picker);
+    window.openD2Color = (id, hex) => {
+      picker.value = hex;
+      picker.onchange = () => { pendingColor = id + ":" + picker.value; };
+      picker.click();
+    };
+    window.takeD2Color = () => {
+      const result = pendingColor;
+      pendingColor = null;
+      return result;
+    };
+
     // --- (B) 本地 D2 引擎與輪詢橋接 ---
     window._d2Instance = null;
     window._latestD2Svg = "";

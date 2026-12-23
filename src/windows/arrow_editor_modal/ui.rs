@@ -1,12 +1,13 @@
+use crate::ui::color::{self, Paint};
 use bevy::picking::events::PointerDrag;
 use bevy::prelude::*;
 use bevy::text::{FontSize, TextLayout};
 use bevy::window::PrimaryWindow;
 use vut::{
-    BodyText, ColorPicker, GlassSurface, HasModifier, Slider, ThemedStyle, ToggleSwitch, UiButton,
+    BodyText, GlassSurface, HasModifier, Slider, ThemedStyle, ToggleSwitch, UiButton,
     VutEnvironment, Widget,
 };
-use vut_core::{OklchColor, TextRole};
+use vut_core::TextRole;
 
 use super::{
     ArrowChainPreviewText, ArrowDirectionDropdownLabel, ArrowEditorField, ArrowEditorScrollBody,
@@ -139,31 +140,6 @@ fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
     });
 }
 
-fn parse_hex_to_oklch(hex: Option<&str>, fallback: OklchColor) -> OklchColor {
-    let Some(raw) = hex else {
-        return fallback;
-    };
-    let s = raw.trim().trim_start_matches('#');
-    if s.len() != 6 {
-        return fallback;
-    }
-    let Ok(r) = u8::from_str_radix(&s[0..2], 16) else {
-        return fallback;
-    };
-    let Ok(g) = u8::from_str_radix(&s[2..4], 16) else {
-        return fallback;
-    };
-    let Ok(b) = u8::from_str_radix(&s[4..6], 16) else {
-        return fallback;
-    };
-    vut_core::RgbaColor::new(
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        1.0,
-    )
-    .to_oklch()
-}
 fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow: &CanvasArrow) {
     let chain_text = format_chain_preview(arrow);
     let initial_label = arrow
@@ -171,11 +147,6 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow
         .clone()
         .unwrap_or_default()
         .replace(['\n', '\r'], "");
-    let init_stroke_oklch = parse_hex_to_oklch(
-        arrow.style.stroke.as_deref(),
-        OklchColor::new(0.68, 0.16, 240.0),
-    );
-
     let body_ent = win
         .spawn((
             ArrowEditorScrollBody,
@@ -288,19 +259,7 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow
                 .entity(sw)
                 .insert(ArrowEditorField::StrokeWidthSlider);
 
-            // 5. 線段顏色 (vut::ToggleSwitch + vut::ColorPicker)
-            let st = ToggleSwitch::new("Custom Stroke Color (style.stroke)")
-                .start_on(arrow.style.stroke.is_some())
-                .full_width(true)
-                .spawn(body, env);
-            body.commands()
-                .entity(st)
-                .insert(ArrowEditorField::StrokeToggle);
-
-            let sp = ColorPicker::new("Stroke Palette", init_stroke_oklch).spawn(body, env);
-            body.commands()
-                .entity(sp)
-                .insert(ArrowEditorField::StrokePicker);
+            color::spawn(body, Paint::Stroke, arrow.style.stroke.as_deref());
 
             // 6. 流動動畫 (vut::ToggleSwitch)
             let anim_t = ToggleSwitch::new("Animated Flow (style.animated)")

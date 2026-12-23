@@ -48,8 +48,6 @@ pub struct TextShape {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextStyle {
-    pub font_size: Option<u8>,
-    pub font_color: Option<String>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     pub underline: Option<bool>,
@@ -57,14 +55,8 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    fn fields(&self) -> Vec<String> {
-        let mut fields = Vec::new();
-        if let Some(size) = self.font_size {
-            fields.push(format!("style.font-size: {size}"));
-        }
-        if let Some(color) = &self.font_color {
-            fields.push(format!("style.font-color: {color:?}"));
-        }
+    fn fields(&self, font: &super::LabelFont) -> Vec<String> {
+        let mut fields = font.fields();
         for (key, value) in [
             ("bold", self.bold),
             ("italic", self.italic),
@@ -88,8 +80,9 @@ impl TextShape {
         id: &str,
         content: &str,
         dimensions: super::Dimensions,
+        font: &super::LabelFont,
     ) -> fmt::Result {
-        let mut fields = self.style.fields();
+        let mut fields = self.style.fields(font);
         fields.extend(dimensions.fields());
         if let Some(pos) = &self.near {
             fields.insert(0, format!("near: {pos}"));

@@ -2,7 +2,9 @@ use super::{
     ArrowNode, CanvasShape,
     arrow::{ArrowDirection, ArrowHeadAssets, ArrowStyle, CanvasArrow, spawn_styled_arrow},
     document::ArrowData,
-    shape::{ClassMember, Dimensions, ShapeKind, SqlColumn, TextFormat, TextShape, TextStyle},
+    shape::{
+        ClassMember, Dimensions, LabelFont, ShapeKind, SqlColumn, TextFormat, TextShape, TextStyle,
+    },
     spawn_draggable_shape,
 };
 use bevy::prelude::*;
@@ -164,11 +166,18 @@ fn block(rhs: &str) -> (&str, &str) {
     }
 }
 
+fn read_font(font: &mut LabelFont, key: &str, raw: &str) {
+    match key {
+        "font-size" => font.size = value(raw).parse().ok(),
+        "font-color" => font.color = Some(value(raw)),
+        _ => {}
+    }
+}
+
 fn read_text_style(style: &mut TextStyle, key: &str, raw: &str) {
     let val = value(raw);
     match key {
-        "font-size" => style.font_size = val.parse().ok(),
-        "font-color" => style.font_color = Some(val),
+        "font-size" | "font-color" => {}
         "bold" => style.bold = val.parse().ok(),
         "italic" => style.italic = val.parse().ok(),
         "underline" => style.underline = val.parse().ok(),
@@ -187,19 +196,40 @@ fn read_dimension(dims: &mut Dimensions, key: &str, raw: &str) -> Option<()> {
     Some(())
 }
 
-fn parse_shape(id: &str, rhs: &str, mut dims: Dimensions) -> Option<CanvasShape> {
+fn parse_shape(
+    id: &str,
+    rhs: &str,
+    mut dims: Dimensions,
+    mut font: LabelFont,
+) -> Option<CanvasShape> {
     let rhs = rhs.trim();
     let string = block_string(rhs);
     let (label, body) = block(string.map_or(rhs, |(_, _, rest)| rest));
 
+    // Normalize "style: { ... }" and "style.key: value" before reading any shape kind.
     let properties = statements(body);
-    let entries: Vec<_> = properties
-        .iter()
-        .filter_map(|line| line.split_once(':'))
-        .map(|(k, v)| (k.trim(), v.trim()))
-        .collect();
-    for &(key, raw) in &entries {
+    let mut entries = Vec::new();
+    let mut styles = Vec::new();
+    for line in &properties {
+        let Some((key, raw)) = line.split_once(':') else {
+            continue;
+        };
+        let (key, raw) = (key.trim(), raw.trim());
         read_dimension(&mut dims, key, raw)?;
+        if let Some(name) = key.strip_prefix("style.") {
+            styles.push((name.to_owned(), raw.to_owned()));
+        } else if key == "style" {
+            for entry in statements(block(raw).1) {
+                if let Some((name, v)) = entry.split_once(':') {
+                    styles.push((name.trim().to_owned(), v.trim().to_owned()));
+                }
+            }
+        } else {
+            entries.push((key, raw));
+        }
+    }
+    for (name, raw) in &styles {
+        read_font(&mut font, name, raw);
     }
     let kind = entries
         .iter()
@@ -224,16 +254,8 @@ fn parse_shape(id: &str, rhs: &str, mut dims: Dimensions) -> Option<CanvasShape>
             .find(|(k, _)| *k == "near")
             .map(|(_, v)| value(v));
         let mut style = TextStyle::default();
-        for (key, raw) in entries {
-            if let Some(name) = key.strip_prefix("style.") {
-                read_text_style(&mut style, name, raw);
-            } else if key == "style" {
-                for entry in statements(block(raw).1) {
-                    if let Some((name, v)) = entry.split_once(':') {
-                        read_text_style(&mut style, name.trim(), v);
-                    }
-                }
-            }
+        for (name, raw) in styles {
+            read_text_style(&mut style, &name, &raw);
         }
         let mut shape = CanvasShape::new(
             id.into(),
@@ -245,6 +267,7 @@ fn parse_shape(id: &str, rhs: &str, mut dims: Dimensions) -> Option<CanvasShape>
             }),
         );
         shape.dimensions = dims;
+        shape.font = font;
         return Some(shape);
     }
     let mut shape = CanvasShape::new(
@@ -257,23 +280,26 @@ fn parse_shape(id: &str, rhs: &str, mut dims: Dimensions) -> Option<CanvasShape>
         ShapeKind::from_d2(&kind),
     );
     if let ShapeKind::Basic(b) = &mut shape.kind {
-        for (key, v) in entries {
-            let v = value(v);
-            match key {
-                "icon" => b.icon = Some(v),
-                "style.fill" => b.style.fill = Some(v),
-                "style.stroke" => b.style.stroke = Some(v),
-                "style.stroke-width" => b.style.stroke_width = v.parse().ok(),
-                "style.stroke-dash" => b.style.stroke_dash = v.parse().ok(),
-                "style.border-radius" => b.style.border_radius = v.parse().ok(),
-                "style.shadow" => b.style.shadow = v == "true",
-                "style.3d" => b.style.three_d = v == "true",
+        b.icon = entries
+            .iter()
+            .find(|(k, _)| *k == "icon")
+            .map(|(_, raw)| value(raw));
+        for (key, raw) in styles {
+            let v = value(&raw);
+            match key.as_str() {
+                "fill" => b.style.fill = Some(v),
+                "stroke" => b.style.stroke = Some(v),
+                "stroke-width" => b.style.stroke_width = v.parse().ok(),
+                "stroke-dash" => b.style.stroke_dash = v.parse().ok(),
+                "border-radius" => b.style.border_radius = v.parse().ok(),
+                "shadow" => b.style.shadow = v == "true",
+                "3d" => b.style.three_d = v == "true",
                 _ => {}
             }
         }
     } else {
         for (key, rhs) in entries {
-            if matches!(key, "shape" | "icon" | "width" | "height") || key.starts_with("style.") {
+            if matches!(key, "shape" | "icon" | "width" | "height") {
                 continue;
             }
             let (ty, attrs) = block(rhs);
@@ -298,6 +324,7 @@ fn parse_shape(id: &str, rhs: &str, mut dims: Dimensions) -> Option<CanvasShape>
         }
     }
     shape.dimensions = dims;
+    shape.font = font;
     Some(shape)
 }
 
@@ -432,6 +459,11 @@ impl Parser {
             } else {
                 format!("{scope}.{head}")
             };
+            if let Some((owner, key @ ("font-size" | "font-color"))) = path.rsplit_once(".style.") {
+                let i = self.ensure(owner)?;
+                read_font(&mut self.graph.shapes[i].font, key, rhs);
+                continue;
+            }
             if let Some((owner, key @ ("width" | "height"))) = path.rsplit_once('.') {
                 let i = self.ensure(owner)?;
                 read_dimension(&mut self.graph.shapes[i].dimensions, key, rhs)?;
@@ -439,7 +471,12 @@ impl Parser {
             }
             let i = self.ensure(&path)?;
             let current = &self.graph.shapes[i];
-            let mut shape = parse_shape(head.rsplit('.').next()?, rhs, current.dimensions)?;
+            let mut shape = parse_shape(
+                head.rsplit('.').next()?,
+                rhs,
+                current.dimensions,
+                current.font.clone(),
+            )?;
             shape.id = current.id.clone();
             shape.parent_id = current.parent_id.clone();
             let nested = matches!(shape.kind, ShapeKind::Basic(_));
@@ -610,4 +647,28 @@ fn dimensions_round_trip_without_becoming_children_or_members() {
     assert_eq!(graph.shapes[1].dimensions.height, Some(180));
     assert_eq!(graph.shapes[1].size, super::shape::DEFAULT_SHAPE_SIZE);
     assert!(!graph.shapes[1].to_string().contains("width:"));
+}
+
+#[test]
+fn shape_fonts_round_trip_without_creating_children_or_members() {
+    for kind in ["rectangle", "oval", "class", "sql-table", "text"] {
+        let src = format!(
+            r##"a: Label {{ shape: {kind}; style: {{font-size: 28; font-color: "#e31234"}} }}"##
+        );
+        let g = parse(&src).unwrap();
+        assert_eq!(g.shapes.len(), 1);
+        let s = &g.shapes[0];
+        assert_eq!(s.font.size, Some(28));
+        assert_eq!(s.font.color.as_deref(), Some("#e31234"));
+        let code = s.to_string();
+        assert_eq!(code.matches("style.font-size: 28").count(), 1);
+        assert_eq!(code.matches("style.font-color:").count(), 1);
+        assert_eq!(parse(&code).unwrap().shapes, g.shapes);
+    }
+    let g =
+        parse("box: { child: Hello }\nbox.child.style.font-color: red\nbox.style.font-size: 30")
+            .unwrap();
+    assert_eq!(g.shapes.len(), 2);
+    assert_eq!(g.shapes[0].font.size, Some(30));
+    assert_eq!(g.shapes[1].font.color.as_deref(), Some("red"));
 }

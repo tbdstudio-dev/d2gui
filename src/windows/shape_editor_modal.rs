@@ -1,4 +1,10 @@
 use crate::canvas::shape::{BasicShapeKind, ShapeKind};
+use crate::ui::color;
+// Reserve the step just below D2's 8–100 range for the theme default.
+const AUTO_FONT: f32 = 7.;
+#[derive(Component)]
+struct FontSizeSlider;
+
 mod basic;
 mod class;
 mod dimensions;
@@ -28,10 +34,6 @@ pub struct ShapeEditorWindow {
 pub(super) enum EditorField {
     Label,
     Icon,
-    FillToggle,
-    FillPicker,
-    StrokeToggle,
-    StrokePicker,
     StrokeWidthSlider,
     StrokeDashSlider,
     RadiusSlider,
@@ -119,6 +121,8 @@ fn on_save_shape_editor(
     ed_q: Query<(Entity, &ShapeEditorWindow)>,
     shapes: Query<&CanvasShape>,
     sizes: Query<(&dimensions::Axis, &crate::ime_input::ImeInputBox)>,
+    colors: color::Fields,
+    font_size: Query<&vut::SliderState, With<FontSizeSlider>>,
     draft: members::Draft,
     text: text::Inputs,
     mut node_queries: ParamSet<(
@@ -143,6 +147,7 @@ fn on_save_shape_editor(
             .and_then(|updated| {
                 let mut next = updated.unwrap_or_else(|| shape.clone());
                 next.dimensions = dimensions::read(&sizes, &next.kind)?;
+                systems::read_appearance(&mut next, &colors, &font_size).map_err(str::to_owned)?;
                 Ok((next != *shape).then_some(next))
             });
         match updated {

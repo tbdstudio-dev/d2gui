@@ -1,58 +1,24 @@
 use crate::canvas::shape::{BasicShape, ShapeKind, kind_label};
 use crate::canvas::{CanvasShape, OpenShapeEditorEvent};
 use crate::ime_input::spawn_ime_input;
+use crate::ui::color::{self, Paint};
 use crate::ui::dropdown::spawn_dropdown;
 use crate::windows::shape_picker::spawn_shape_options;
 use bevy::prelude::*;
-use vut::{BodyText, ColorPicker, HasModifier, Slider, ToggleSwitch, VutEnvironment, Widget};
-use vut_core::OklchColor;
+use vut::{BodyText, HasModifier, Slider, ToggleSwitch, VutEnvironment, Widget};
 
 use super::{EditorField, ShapeEditorScrollBody, ShapeEditorWindow, ShapeKindDropdownLabel};
-pub(super) fn parse_hex_to_oklch(hex: Option<&str>, fallback: OklchColor) -> OklchColor {
-    let Some(raw) = hex else {
-        return fallback;
-    };
-    let s = raw.trim().trim_start_matches('#');
-    if s.len() != 6 || !s.is_ascii() {
-        return fallback;
-    }
-    let Ok(r) = u8::from_str_radix(&s[0..2], 16) else {
-        return fallback;
-    };
-    let Ok(g) = u8::from_str_radix(&s[2..4], 16) else {
-        return fallback;
-    };
-    let Ok(b) = u8::from_str_radix(&s[4..6], 16) else {
-        return fallback;
-    };
-    vut_core::RgbaColor::new(
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        1.0,
-    )
-    .to_oklch()
-}
 pub(super) fn spawn(
     win: &mut ChildSpawnerCommands,
     env: &VutEnvironment,
-    label: &str,
+    source: &CanvasShape,
     shape: &BasicShape,
     container: bool,
     entity: Entity,
 ) {
-    let initial_label = label.to_owned();
+    let initial_label = source.label.clone();
     let initial_icon = shape.icon.clone().unwrap_or_default();
     let initial_kind = shape.kind.as_d2().to_owned();
-    let init_fill_oklch = parse_hex_to_oklch(
-        shape.style.fill.as_deref(),
-        OklchColor::new(0.65, 0.18, 255.0),
-    );
-    let init_stroke_oklch = parse_hex_to_oklch(
-        shape.style.stroke.as_deref(),
-        OklchColor::new(0.70, 0.16, 205.0),
-    );
-
     let body_ent = win
         .spawn((
             ShapeEditorScrollBody,
@@ -149,23 +115,9 @@ pub(super) fn spawn(
             let ic = spawn_ime_input(body, initial_icon);
             body.commands().entity(ic).insert(EditorField::Icon);
 
-            let ft = ToggleSwitch::new("Custom Fill (style.fill)")
-                .start_on(shape.style.fill.is_some())
-                .full_width(true)
-                .spawn(body, env);
-            body.commands().entity(ft).insert(EditorField::FillToggle);
-
-            let fp = ColorPicker::new("Fill Palette", init_fill_oklch).spawn(body, env);
-            body.commands().entity(fp).insert(EditorField::FillPicker);
-
-            let st = ToggleSwitch::new("Custom Stroke (style.stroke)")
-                .start_on(shape.style.stroke.is_some())
-                .full_width(true)
-                .spawn(body, env);
-            body.commands().entity(st).insert(EditorField::StrokeToggle);
-
-            let sp = ColorPicker::new("Stroke Palette", init_stroke_oklch).spawn(body, env);
-            body.commands().entity(sp).insert(EditorField::StrokePicker);
+            super::ui::spawn_font(body, env, source);
+            color::spawn(body, Paint::Fill, shape.style.fill.as_deref());
+            color::spawn(body, Paint::Stroke, shape.style.stroke.as_deref());
 
             let sw = spawn_editor_slider(
                 body,

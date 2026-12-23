@@ -1,8 +1,8 @@
+use crate::ui::color::{self, Paint};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use vut::widgets::slider::{SliderFill, SliderThumb, SliderValueText};
-use vut::{ColorPickerState, SliderState, ToggleSwitchState};
+use vut::{SliderState, ToggleSwitchState};
 
 use super::{ArrowEditorField, ArrowEditorScrollBody, ArrowEditorWindow};
 use crate::canvas::CanvasArrow;
@@ -93,47 +93,14 @@ pub(super) fn scroll_arrow_editor_body(
     }
 }
 
-pub(super) fn sync_arrow_editor_readouts(
-    slider_q: Query<(Entity, &SliderState), Changed<SliderState>>,
-    children_q: Query<&Children>,
-    mut text_q: Query<&mut Text, With<SliderValueText>>,
-    mut fill_q: Query<&mut Node, (With<SliderFill>, Without<SliderThumb>)>,
-    mut thumb_q: Query<&mut Node, (With<SliderThumb>, Without<SliderFill>)>,
-) {
-    for (slider_ent, state) in &slider_q {
-        let span = (state.max - state.min).max(f32::EPSILON);
-        let ratio = ((state.current - state.min) / span).clamp(0.0, 1.0);
-        let pct = ratio * 100.0;
-        let formatted_val = format!("{:.0}", state.current.round());
-
-        let mut stack = vec![slider_ent];
-        while let Some(curr) = stack.pop() {
-            if let Ok(mut txt) = text_q.get_mut(curr) {
-                if txt.0 != formatted_val {
-                    txt.0 = formatted_val.clone();
-                }
-            }
-            if let Ok(mut fill_node) = fill_q.get_mut(curr) {
-                fill_node.width = Val::Percent(pct);
-            }
-            if let Ok(mut thumb_node) = thumb_q.get_mut(curr) {
-                thumb_node.left = Val::Percent(pct);
-            }
-            if let Ok(kids) = children_q.get(curr) {
-                stack.extend(kids.iter());
-            }
-        }
-    }
-}
-
 pub(super) fn sync_editor_to_canvas_arrow(
+    colors: color::Fields,
     mut commands: Commands,
     ed_q: Query<&ArrowEditorWindow>,
     fields_q: Query<(
         &ArrowEditorField,
         Option<&ImeInputBox>,
         Option<&ToggleSwitchState>,
-        Option<&ColorPickerState>,
         Option<&SliderState>,
     )>,
     arrows: Query<&CanvasArrow>,
@@ -145,22 +112,14 @@ pub(super) fn sync_editor_to_canvas_arrow(
         return;
     };
     let mut arrow = before.clone();
-    let mut stroke_on = false;
-    let mut stroke_hex = None;
 
-    for (field, input, toggle, color, slider) in &fields_q {
+    for (field, input, toggle, slider) in &fields_q {
         match field {
             ArrowEditorField::Label => {
                 if let Some(b) = input {
                     let trimmed = b.value.replace(['\n', '\r'], "").trim().to_string();
                     arrow.label = (!trimmed.is_empty()).then_some(trimmed);
                 }
-            }
-            ArrowEditorField::StrokeToggle => {
-                stroke_on = toggle.is_some_and(|t| t.is_on);
-            }
-            ArrowEditorField::StrokePicker => {
-                stroke_hex = color.map(|c| c.color.to_rgba().to_hex_string());
             }
             ArrowEditorField::StrokeWidthSlider => {
                 if let Some(s) = slider {
@@ -174,7 +133,9 @@ pub(super) fn sync_editor_to_canvas_arrow(
         }
     }
 
-    arrow.style.stroke = if stroke_on { stroke_hex } else { None };
+    if let Ok(value) = color::read(&colors, Paint::Stroke) {
+        arrow.style.stroke = value;
+    }
 
     let changed = arrow.label != before.label
         || arrow.direction != before.direction
