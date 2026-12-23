@@ -198,7 +198,6 @@ fn fix_element_colors(
     tag_kind: &str,
     css_fills: &HashMap<String, String>,
     css_strokes: &HashMap<String, String>,
-    default_shape_fill: &str,
 ) -> String {
     let style = attr_str(raw_tag, "style").unwrap_or("");
     let class_attr = attr_str(raw_tag, "class").unwrap_or("");
@@ -214,24 +213,14 @@ fn fix_element_colors(
         .find_map(|c| css_strokes.get(c))
         .map(|s| s.as_str());
 
-    let is_explicit_no_fill = orig_fill == "none" || style_val(style, "fill") == Some("none");
-
-    let target_fill: Option<&str> = if is_explicit_no_fill {
-        None
-    } else if orig_fill.starts_with("url(") || class_attr.contains("sketch-overlay") {
+    // Preserve explicit D2 paints, including black and paths with no theme class.
+    let fill = style_val(style, "fill").unwrap_or(orig_fill);
+    let target_fill = if fill.starts_with("url(") || class_attr.contains("sketch-overlay") {
         Some("none")
-    } else if let Some(c) = resolved_fill {
-        Some(c)
-    } else if tag_kind == "path" {
-        Some("none")
-    } else if tag_kind != "g"
-        && (orig_fill == "#000"
-            || orig_fill == "#000000"
-            || orig_fill.eq_ignore_ascii_case("black"))
-    {
-        Some(default_shape_fill)
+    } else if !fill.is_empty() {
+        (fill != orig_fill).then_some(fill)
     } else {
-        None
+        resolved_fill.or((tag_kind == "path").then_some("none"))
     };
 
     let target_stroke: Option<&str> = resolved_stroke;
@@ -283,12 +272,6 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(svg);
     let (css_fills, css_strokes) = parse_d2_css_colors(svg);
 
-    let default_shape_fill = css_fills
-        .get("fill-B4")
-        .or_else(|| css_fills.get("fill-N6"))
-        .map(|s| s.as_str())
-        .unwrap_or("#F7F8FE");
-
     let root_stroke = css_strokes
         .get("stroke-B1")
         .or_else(|| css_strokes.get("stroke-N1"))
@@ -336,13 +319,7 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
             } else {
                 &after[..gt]
             };
-            let fixed = fix_element_colors(
-                raw_tag,
-                tag_name,
-                &css_fills,
-                &css_strokes,
-                default_shape_fill,
-            );
+            let fixed = fix_element_colors(raw_tag, tag_name, &css_fills, &css_strokes);
             if is_self_closing {
                 buf.push_str(&format!("{fixed}/>"));
             } else {
@@ -380,9 +357,12 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
             || class_attr
                 .split_whitespace()
                 .any(|c| c.starts_with("stroke-"));
-        let has_fill_class = class_attr
-            .split_whitespace()
-            .any(|c| c.starts_with("fill-"));
+        let has_fill = style_val(style, "fill")
+            .or_else(|| attr_str(raw_tag, "fill"))
+            .is_some_and(|value| !value.is_empty() && value != "none")
+            || class_attr
+                .split_whitespace()
+                .any(|c| c.starts_with("fill-"));
         let d_val = attr_str(raw_tag, "d").unwrap_or("").trim();
 
         let pts = parse_path_points(d_val);
@@ -391,7 +371,7 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
             || pts.windows(2).all(|w| (w[0].y - w[1].y).abs() < 0.01);
 
         // 1. 刪除空路徑，或「零面積線段且沒有 stroke」的幽靈路徑
-        if d_val.is_empty() || (!has_stroke && (!has_fill_class || is_zero_area)) {
+        if d_val.is_empty() || (!has_stroke && (!has_fill || is_zero_area)) {
             if !is_self_closing {
                 if let Some(close_end) = after[gt + 1..].find("</path>") {
                     cur = &after[gt + 1 + close_end + "</path>".len()..];
@@ -402,13 +382,7 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
             continue;
         }
 
-        let mut tag_fixed = fix_element_colors(
-            raw_tag,
-            "path",
-            &css_fills,
-            &css_strokes,
-            default_shape_fill,
-        );
+        let mut tag_fixed = fix_element_colors(raw_tag, "path", &css_fills, &css_strokes);
 
         // 2. 若是純水平/垂直線段但被填了色，強制改回 fill="none"
         if is_zero_area {
@@ -621,4 +595,24 @@ fn only_explicit_d2_dashdraw_paths_animate() {
     assert_eq!(animations[0].parent(), Some(paths[2]));
     assert_eq!(animations[0].attribute("dur"), Some("3.725197s"));
     assert_eq!(animations[0].attribute("to"), Some("-149.50394"));
+}
+
+#[test]
+fn preview_keeps_explicit_shape_fills_and_theme_fallbacks() {
+    let svg = r##"<svg viewBox="0 0 200 100">
+    <style>.fill-B4 {fill:#abcdef;}</style>
+    <rect width="10" height="10" fill="#000000"/>
+    <path d="M0,10 L10,0 L20,10 L10,20 Z" fill="#3488F9" stroke="#000"/>
+    <path d="M0,10 L10,0 L20,10 Z" style="fill:#F34B55"/>
+    <path d="M0,10 L10,0 L20,10 Z" class="fill-B4"/>
+    <path d="M0,10 L10,0 L20,10 Z" stroke="#000" fill="none"/>
+    </svg>"##;
+    let vector = d2_dash_svg_to_smil(svg);
+    let doc = roxmltree::Document::parse(&vector).unwrap();
+    let fills: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("path") || n.has_tag_name("rect"))
+        .map(|n| n.attribute("fill").unwrap())
+        .collect();
+    assert_eq!(fills, ["#000000", "#3488F9", "#F34B55", "#abcdef", "none"]);
 }

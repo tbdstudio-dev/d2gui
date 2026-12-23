@@ -119,19 +119,54 @@
       return window._d2Instance.render(result.diagram, result.renderOptions);
     };
 
+    // VUT does not evaluate SVG filters. D2 offsets a tinted SourceAlpha
+    // silhouette underneath each shape. Keep it in the same local coordinates.
+    function expandD2Shadows(diagram) {
+      const filter = diagram.querySelector("filter#shadow-filter");
+      const flood = filter?.querySelector("feFlood");
+      const offset = filter?.querySelector("feOffset");
+      if (!flood || !offset) return false;
+      const ink = flood.getAttribute("flood-color");
+      if (!ink) return false;
+      const groups = diagram.querySelectorAll('g.shape[filter="url(#shadow-filter)"]');
+      for (const group of groups) {
+        group.removeAttribute("filter");
+        const shadow = group.cloneNode(true);
+        const layer = document.createElementNS(diagram.namespaceURI, "g");
+        layer.setAttribute("transform", `translate(${offset.getAttribute("dx") || 0},${offset.getAttribute("dy") || 0})`);
+        layer.setAttribute("opacity", flood.getAttribute("flood-opacity") || "1");
+        shadow.querySelectorAll("text, image, foreignObject, defs").forEach(el => el.remove());
+        for (const el of [shadow, ...shadow.querySelectorAll("*")]) {
+          el.removeAttribute("id");
+          el.removeAttribute("class");
+          for (const key of ["fill", "stroke"]) {
+            const paint = el.style.getPropertyValue(key) || el.getAttribute(key);
+            if (!paint) continue;
+            el.style.removeProperty(key);
+            el.setAttribute(key, ["none", "transparent"].includes(paint) ? "none" : ink);
+          }
+        }
+        layer.append(shadow);
+        group.before(layer);
+      }
+      return groups.length > 0;
+    }
+
     // D2 uses positioned syntax tokens and MathJax paths that the canvas text
     // renderer cannot lay out. Let the browser paint just those groups, leaving
     // the vector diagram, animated edges and original download intact.
     async function blockPreview(svg) {
-      if (!svg.includes('light-code') && !svg.includes('data-mml-node')) return null;
+      if (!svg.includes('light-code') && !svg.includes('data-mml-node') && !svg.includes('shadow-filter')) return null;
       const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
       const diagram = doc.querySelector("svg.d2-svg");
       if (!diagram) return null;
+      const shadows = expandD2Shadows(diagram);
+      const xml = new XMLSerializer();
       const groups = [...diagram.querySelectorAll("g.light-code, g.dark-code")];
       for (const math of diagram.querySelectorAll('svg[role="img"]')) {
         if (math.querySelector('[data-mml-node="math"]')) groups.push(math.parentElement);
       }
-      if (!groups.length) return null;
+      if (!groups.length) return shadows ? {vector: xml.serializeToString(doc)} : null;
 
       const layer = diagram.cloneNode(false);
       layer.setAttribute("xmlns", "http://www.w3.org/2000/svg");
@@ -157,7 +192,6 @@
         layer.append(copy);
         group.remove();
       }
-      const xml = new XMLSerializer();
       const url = URL.createObjectURL(new Blob([xml.serializeToString(layer)], {type:"image/svg+xml"}));
       try {
         const image = new Image();
