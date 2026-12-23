@@ -97,16 +97,9 @@
         if (window._d2Instance) break;
         await new Promise((r) => setTimeout(r, 100));
       }
-      const result = await window._d2Instance.compile(code, {
-        target: "*",
-        animateInterval: 1200,
-      });
-      const svg = await window._d2Instance.render(result.diagram, result.renderOptions);
-      // Animated export can return non-SVG data when there are no frames,
-      // including diagrams containing only layout or theme settings.
-      if (typeof svg === "string" && svg.includes("<svg")) return svg;
-      const single = await window._d2Instance.compile(code);
-      return await window._d2Instance.render(single.diagram, single.renderOptions);
+      // Render the root board by default and respect explicit D2 animation settings.
+      const result = await window._d2Instance.compile(code);
+      return window._d2Instance.render(result.diagram, result.renderOptions);
     };
 
     // D2 uses positioned syntax tokens and MathJax paths that the canvas text
