@@ -9,6 +9,8 @@
   <!-- 關鍵：必須保留 copy-dir 把 assets/（含中文字型）複製到網頁伺服器，否則全站文字會消失！ -->
   <link data-trunk rel="copy-file" href="THIRD_PARTY_LICENSES.txt" />
   <link data-trunk rel="copy-dir" href="assets" />
+  <link data-trunk rel="copy-dir" href="public/export" />
+  <script type="module" src="./export/export.js"></script>
   <link data-trunk rel="rust" data-wasm-opt="0" />
   <style>
     html, body {
@@ -35,9 +37,87 @@
       pointer-events: none;
       white-space: pre-wrap;
     }
+    #export-dialog {
+      color-scheme: dark;
+      color: #f3f5fa;
+      background: #222730;
+      font: 14px/1.5 system-ui, sans-serif;
+      width: min(360px, 80vw);
+      padding: 22px;
+      border: 1px solid #495261;
+      border-radius: 14px;
+      box-shadow: 0 18px 60px #0006;
+      accent-color: #85b6ff;
+    }
+    #export-dialog::backdrop { background: #070b13a6; }
+    #export-dialog h2 { margin: 0; font-size: 19px; }
+    #export-dialog form { display: grid; gap: 14px; }
+    #export-dialog .row:not([hidden]) { display: flex; gap: 10px; }
+    #export-dialog .row > * { flex: 1; min-width: 0; }
+    #export-dialog button, #export-dialog select, #export-dialog input[type=number] {
+      font: inherit;
+      color: inherit;
+      background: #303744;
+      border: 1px solid #515b6b;
+      border-radius: 7px;
+      padding: 7px 10px;
+    }
+    #export-dialog input:not([type=checkbox]) { width: 100%; box-sizing: border-box; margin: 5px 0 0; }
+    #export-dialog select { display: block; width: 100%; margin-top: 5px; }
+    #export-progress { color-scheme: dark; border-radius: 12px; border: 1px solid #515b6b; }
+    #export-progress progress { display: block; margin: 12px 0; }
+    #export-dialog button { cursor: pointer; }
+    #export-dialog button:hover { border-color: #a1c7ff; }
+    #export-dialog button[aria-pressed=true], #export-dialog button[type=submit] {
+      color: #10213c;
+      background: #96c1ff;
+      font-weight: 600;
+    }
+    #export-dialog button:disabled { opacity: .45; cursor: default; }
+    #export-dialog small { color: #bac5d6; }
+    #export-dialog small.invalid { color: #ffaaa5; }
+    #export-dialog footer { display: flex; justify-content: flex-end; gap: 10px; }
   </style>
 </head>
 <body>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form method="dialog">
+      <h2 id="export-title"></h2>
+      <div class="row" role="group" aria-label="倍率">
+        <button type="button" data-scale="1">1×</button>
+        <button type="button" data-scale="2">2×</button>
+        <button type="button" data-scale="3">3×</button>
+        <button type="button" data-scale="4">4×</button>
+      </div>
+      <div class="row">
+        <label>寬度 (px)<input type="number" name="width" min="1" max="8192" required /></label>
+        <label>高度 (px)<input type="number" name="height" min="1" max="8192" required /></label>
+      </div>
+      <small aria-live="polite"></small>
+      <label><input type="checkbox" name="locked" checked /> 鎖定長寬比</label>
+      <label><input type="checkbox" name="transparent" checked /> 透明背景</label>
+      <label>圖片品質 <output></output>
+        <input type="range" name="quality" min="1" max="100" value="95" />
+      </label>
+      <div class="row" id="gif-settings" hidden>
+        <label>幀率 (FPS)
+          <select name="fps">
+            <option>10</option><option>15</option><option selected>20</option><option>30</option>
+          </select>
+        </label>
+        <label>長度 (秒)<input type="number" name="seconds" min="1" max="30" value="3" required /></label>
+      </div>
+      <footer>
+        <button type="button" name="cancel">取消</button>
+        <button type="submit" name="save">匯出</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="export-progress" aria-label="匯出 GIF">
+    <output></output>
+    <progress></progress>
+    <form method="dialog"><button>取消</button></form>
+  </dialog>
   <textarea
     id="ime-input"
     rows="10"

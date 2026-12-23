@@ -3,7 +3,7 @@ pub mod svg_img;
 mod svg_parser;
 
 use crate::ui::UiRootEntity;
-use bevy::picking::events::PointerClick;
+use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use svg_img::{IconFetchChannel, poll_fetched_d2_icons};
@@ -31,7 +31,8 @@ impl Plugin for SvgImgPlugin {
                 PostUpdate,
                 resolve_svg_window_position.after(bevy::ui::UiSystems::Layout),
             )
-            .add_observer(on_toggle_d2_svg_window);
+            .add_observer(on_toggle_d2_svg_window)
+            .add_observer(export_diagram);
     }
 }
 
@@ -49,6 +50,9 @@ pub struct D2SvgWindow;
 
 #[derive(Component)]
 struct SvgDownloadButton;
+
+#[derive(Event)]
+struct ExportDiagram(&'static str);
 
 // VUT resize handles read left in logical pixels and fall back to zero for Auto.
 // Resolve the initial right inset once the workspace has its actual size.
@@ -152,35 +156,29 @@ pub fn spawn_d2_svg_window(
             Pickable::IGNORE,
         ));
 
-        // 新增：右上角浮動下載按鈕
         win.spawn((
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(22.0),
                 top: Val::Px(56.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.11, 0.13, 0.17, 0.88)),
-            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
             ZIndex(25),
             SvgDownloadButton,
-            Pickable::default(),
         ))
-        .with_children(|btn| {
-            btn.spawn((
-                Text::new("Download SVG"),
-                TextFont {
-                    font_size: FontSize::Px(12.5),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Pickable::IGNORE,
-            ));
-        })
-        .observe(on_download_d2_svg_click);
+        .with_children(|controls| {
+            spawn_dropdown(controls, env, "Export", 96., 96., None, (), |menu| {
+                #[cfg(target_arch = "wasm32")]
+                let formats = ["SVG", "PNG", "JPG", "WebP", "GIF"];
+                #[cfg(not(target_arch = "wasm32"))]
+                let formats = ["SVG"];
+                for format in formats {
+                    spawn_dropdown_option(menu, format, move |commands| {
+                        commands.trigger(ExportDiagram(format));
+                    });
+                }
+            });
+        });
     });
 }
 
@@ -411,9 +409,7 @@ fn on_toggle_d2_svg_window(
     }
 }
 
-fn on_download_d2_svg_click(mut click: On<PointerClick>, slot_q: Query<&D2SvgViewportSlot>) {
-    click.propagate(false);
-
+fn export_diagram(event: On<ExportDiagram>, slot_q: Query<&D2SvgViewportSlot>) {
     let Ok(slot) = slot_q.single() else {
         return;
     };
@@ -422,52 +418,23 @@ fn on_download_d2_svg_click(mut click: On<PointerClick>, slot_q: Query<&D2SvgVie
         return;
     }
 
-    trigger_svg_download("diagram.svg", &slot.latest_svg);
-}
-
-#[cfg(target_arch = "wasm32")]
-fn trigger_svg_download(filename: &str, svg_content: &str) {
-    use std::fmt::Write;
-    use wasm_bindgen::JsCast;
-    use web_sys::HtmlAnchorElement;
-
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Some(document) = window.document() else {
-        return;
-    };
-
-    let prefix = "data:image/svg+xml;charset=utf-8,";
-    let mut href = String::with_capacity(prefix.len() + svg_content.len() * 2);
-    href.push_str(prefix);
-
-    for b in svg_content.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                href.push(b as char);
-            }
-            _ => {
-                let _ = write!(href, "%{b:02X}");
-            }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::prelude::*;
+        #[wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_name = exportD2Diagram)]
+            fn export_d2_diagram(svg: &str, format: &str);
         }
+        export_d2_diagram(&slot.latest_svg, event.event().0);
     }
-
-    if let Ok(el) = document.create_element("a") {
-        if let Ok(anchor) = el.dyn_into::<HtmlAnchorElement>() {
-            anchor.set_href(&href);
-            anchor.set_download(filename);
-            anchor.click();
+    #[cfg(not(target_arch = "wasm32"))]
+    if event.event().0 == "SVG" {
+        if let Err(err) = std::fs::write("diagram.svg", &slot.latest_svg) {
+            warn!("儲存 SVG 失敗：{err}");
+        } else {
+            info!("已將 SVG 儲存至本地檔案：diagram.svg");
         }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn trigger_svg_download(filename: &str, svg_content: &str) {
-    if let Err(err) = std::fs::write(filename, svg_content) {
-        warn!("儲存 SVG 失敗：{err}");
-    } else {
-        info!("已將 SVG 儲存至本地檔案：{filename}");
     }
 }
 
