@@ -38,6 +38,12 @@ pub struct ToolbarWindow;
 #[derive(Component)]
 pub struct ConnectToolBtn;
 
+#[derive(Component)]
+struct DeleteToolBtn;
+
+#[derive(Component)]
+struct DeleteCursor;
+
 #[derive(Event)]
 pub struct ToggleToolbarWindow;
 
@@ -52,6 +58,7 @@ impl Plugin for ToolbarPlugin {
                 (
                     update_global_tooltip,
                     sync_tool_visuals,
+                    move_delete_cursor.after(crate::canvas::arrow::detect_arrow_click),
                     sync_settings,
                     layout::sync_controls,
                 ),
@@ -72,6 +79,25 @@ fn init_toolbar_window(mut commands: Commands, ui_root: Res<UiRootEntity>) {
 
     commands.entity(drag_boundary).with_children(|root| {
         spawn_toolbar_window(root, &env, drag_boundary);
+        root.spawn((
+            DeleteCursor,
+            Pickable::IGNORE,
+            Visibility::Hidden,
+            GlobalZIndex(600),
+            BackgroundColor(Color::srgb(0.78, 0.10, 0.15)),
+            Node {
+                position_type: PositionType::Absolute,
+                padding: UiRect::all(Val::Px(4.)),
+                border_radius: BorderRadius::all(Val::Px(6.)),
+                ..default()
+            },
+        ))
+        .with_children(|badge| {
+            let icon = SvgIcon::new(icon!("trash-2"), 16.)
+                .color(Color::WHITE)
+                .spawn(badge, &env);
+            badge.commands().entity(icon).insert(Pickable::IGNORE);
+        });
     });
 }
 
@@ -120,14 +146,16 @@ pub fn spawn_toolbar_window(
                     "Connect Shapes (Click in sequence, Esc / Right-Click to finish)",
                 )
                 .insert(ConnectToolBtn)
-                .observe(on_connect_tool_click);
+                .observe(on_tool_click);
 
-                spawn_icon_tool_button(row, env, icon!("trash-2"), "Delete (Coming soon)").observe(
-                    |mut click: On<PointerClick>| {
-                        click.propagate(false);
-                        info!("Clicked Delete tool");
-                    },
-                );
+                spawn_icon_tool_button(
+                    row,
+                    env,
+                    icon!("trash-2"),
+                    "Delete shapes or connections (Esc to exit)",
+                )
+                .insert(DeleteToolBtn)
+                .observe(on_tool_click);
 
                 for (label, tip, redo) in [
                     (icon!("undo-2"), "Undo (Ctrl/Cmd + Z)", false),
@@ -216,20 +244,50 @@ impl<M: Bundle> Widget for IconTrigger<M> {
     }
 }
 
-fn on_connect_tool_click(
+fn on_tool_click(
     mut click: On<PointerClick>,
+    delete: Query<(), With<DeleteToolBtn>>,
+    modal: crate::windows::ActiveModalGuard,
     mut mode: ResMut<CanvasToolMode>,
     mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
     mut portal_q: Query<(&mut Node, &DropdownPortal)>,
 ) {
+    if click.button != PointerButton::Primary || modal.is_any_open() {
+        return;
+    }
     click.propagate(false);
     hide_global_tooltip(&mut tip_q);
     close_all_dropdowns(&mut portal_q, None);
 
-    *mode = match *mode {
-        CanvasToolMode::ConnectArrow(_) => CanvasToolMode::SelectAndDrag,
-        CanvasToolMode::SelectAndDrag => CanvasToolMode::ConnectArrow(Vec::new()),
+    *mode = match (delete.contains(click.entity), &*mode) {
+        (true, CanvasToolMode::Delete) | (false, CanvasToolMode::ConnectArrow(_)) => {
+            CanvasToolMode::SelectAndDrag
+        }
+        (true, _) => CanvasToolMode::Delete,
+        (false, _) => CanvasToolMode::ConnectArrow(Vec::new()),
     };
+}
+
+fn move_delete_cursor(
+    mode: Res<CanvasToolMode>,
+    hover: Res<crate::canvas::arrow::CanvasHover>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut cursor: Query<(&mut Node, &mut Visibility), With<DeleteCursor>>,
+) {
+    let Ok((mut node, mut visibility)) = cursor.single_mut() else {
+        return;
+    };
+    let position = windows.single().ok().and_then(Window::cursor_position);
+    if *mode == CanvasToolMode::Delete
+        && hover.on_canvas
+        && let Some(pos) = position
+    {
+        node.left = Val::Px(pos.x + 12.);
+        node.top = Val::Px(pos.y + 12.);
+        visibility.set_if_neq(Visibility::Visible);
+    } else {
+        visibility.set_if_neq(Visibility::Hidden);
+    }
 }
 
 fn sync_tool_visuals(
@@ -238,6 +296,7 @@ fn sync_tool_visuals(
     mut buttons: Query<(
         &ToolButtonTooltip,
         Has<ConnectToolBtn>,
+        Has<DeleteToolBtn>,
         Has<vars::VarsSketchBtn>,
         &mut BackgroundColor,
         &mut BorderColor,
@@ -247,8 +306,13 @@ fn sync_tool_visuals(
     let sketching = configs
         .single()
         .is_ok_and(|v| v.get_d2_config("sketch") == Some("true"));
-    for (tooltip, connect, sketch, mut bg, mut border) in &mut buttons {
-        let (fill, stroke) = if connect && connecting || sketch && sketching {
+    for (tooltip, connect, delete, sketch, mut bg, mut border) in &mut buttons {
+        let (fill, stroke) = if delete && *mode == CanvasToolMode::Delete {
+            (
+                Color::srgba(0.86, 0.12, 0.16, 0.58),
+                crate::canvas::arrow::DELETE_COLOR,
+            )
+        } else if connect && connecting || sketch && sketching {
             (
                 Color::srgba(0.22, 0.55, 0.96, 0.42),
                 Color::srgb(0.40, 0.75, 1.),

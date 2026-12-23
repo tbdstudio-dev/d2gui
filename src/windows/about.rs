@@ -210,6 +210,11 @@ fn content(body: &mut ChildSpawnerCommands) {
     );
     tool(
         body,
+        include_str!("toolbar/icons/trash-2.svg"),
+        "點垃圾桶後可連續點選圖形或連線刪除。紅色標示目前目標，刪除圖形也會移除相關連線。按 Esc、滑鼠右鍵或再點垃圾桶退出。",
+    );
+    tool(
+        body,
         include_str!("toolbar/icons/undo-2.svg"),
         "復原用 Ctrl + Z，重做用 Ctrl + Shift + Z。Mac 請用 Command 代替 Ctrl。",
     );

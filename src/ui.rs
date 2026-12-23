@@ -66,8 +66,12 @@ pub fn spawn_workspace_ui(mut commands: Commands, camera: Res<MainCamera>) {
     });
 }
 
+#[derive(Component)]
+pub(crate) struct TopBar;
+
 fn spawn_top_bar(root: &mut ChildSpawnerCommands) {
     root.spawn((
+        TopBar,
         Node {
             width: Val::Percent(100.0),
             padding: UiRect::axes(Val::Px(16.0), Val::Px(9.0)),

@@ -691,3 +691,71 @@ fn grid_switch_and_reparent_preserve_the_previous_document_on_conflict() {
     assert_eq!(CanvasDocument::capture(&mut w), before);
     assert!(!w.resource::<History>().is_previewing());
 }
+
+#[test]
+fn delete_tool_requires_a_matching_click_and_supports_undo() {
+    use crate::canvas::arrow::CanvasHover;
+    use bevy::window::PrimaryWindow;
+    let mut w = setup();
+    Import(import::parse("a -> b").unwrap()).apply(&mut w);
+    let a = shape(&mut w, "a").0;
+    let b = shape(&mut w, "b").0;
+    let edge = w
+        .query_filtered::<Entity, With<CanvasArrow>>()
+        .single(&w)
+        .unwrap();
+    w.insert_resource(CanvasToolMode::Delete);
+    let mut window = Window::default();
+    window.set_cursor_position(Some(Vec2::new(100., 100.)));
+    w.spawn((window, PrimaryWindow));
+    let system = w.register_system(detect_shape_click);
+    let click = |w: &mut World, from, to, arrow| {
+        let mut buttons = ButtonInput::default();
+        buttons.press(MouseButton::Left);
+        for (target, release) in [(from, false), (to, true)] {
+            if release {
+                buttons.clear();
+                buttons.release(MouseButton::Left);
+            }
+            w.insert_resource(buttons.clone());
+            w.insert_resource(CanvasHover {
+                shape: target,
+                arrow,
+                ..default()
+            });
+            w.run_system(system).unwrap();
+        }
+    };
+    click(&mut w, Some(a), Some(b), None);
+    check_arrow(&mut w, &["a", "b"]);
+    click(&mut w, None, None, Some(edge));
+    assert!(w.get::<CanvasArrow>(edge).is_none());
+    click(&mut w, Some(a), Some(a), None);
+    assert!(w.get::<CanvasShape>(a).is_none());
+    assert!(w.get::<CanvasShape>(b).is_some());
+    assert_eq!(*w.resource::<CanvasToolMode>(), CanvasToolMode::Delete);
+    Undo.apply(&mut w);
+    Undo.apply(&mut w);
+    check_arrow(&mut w, &["a", "b"]);
+}
+
+#[test]
+fn escape_closes_delete_picker_without_deleting_edges() {
+    let mut w = setup();
+    Import(import::parse("a -> b\na -> b").unwrap()).apply(&mut w);
+    w.insert_resource(CanvasToolMode::Delete);
+    w.init_resource::<ButtonInput<MouseButton>>();
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::Escape);
+    w.insert_resource(keys);
+    let panel = w
+        .spawn((arrow::DeletePicker, crate::windows::BlockingModal))
+        .id();
+    w.run_system_once(finish_tool).unwrap();
+    assert!(w.get_entity(panel).is_err());
+    assert_eq!(
+        *w.resource::<CanvasToolMode>(),
+        CanvasToolMode::SelectAndDrag
+    );
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 2);
+}

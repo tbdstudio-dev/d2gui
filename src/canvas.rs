@@ -25,6 +25,7 @@ pub enum CanvasToolMode {
     #[default]
     SelectAndDrag,
     ConnectArrow(Vec<Entity>),
+    Delete,
 }
 
 pub struct CanvasPlugin;
@@ -46,8 +47,13 @@ impl Plugin for CanvasPlugin {
             .add_systems(
                 Update,
                 (
-                    (arrow::route_arrows, detect_arrow_click, detect_shape_click).chain(),
-                    finish_arrow_chain_on_esc_or_right_click,
+                    (
+                        finish_tool,
+                        arrow::route_arrows,
+                        detect_arrow_click,
+                        detect_shape_click,
+                    )
+                        .chain(),
                     update_and_draw_canvas_arrows.after(detect_arrow_click),
                     draw_selected_shape_highlight,
                 ),
@@ -55,17 +61,23 @@ impl Plugin for CanvasPlugin {
     }
 }
 
-fn finish_arrow_chain_on_esc_or_right_click(
+fn finish_tool(
     mut commands: Commands,
     mut mode: ResMut<CanvasToolMode>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     shape_q: Query<&CanvasShape>,
+    pickers: Query<Entity, With<arrow::DeletePicker>>,
 ) {
-    let CanvasToolMode::ConnectArrow(ref entities) = *mode else {
+    if !keys.just_pressed(KeyCode::Escape) && !mouse_buttons.just_pressed(MouseButton::Right) {
         return;
-    };
-    if keys.just_pressed(KeyCode::Escape) || mouse_buttons.just_pressed(MouseButton::Right) {
+    }
+    if *mode == CanvasToolMode::Delete {
+        for entity in &pickers {
+            commands.entity(entity).despawn();
+        }
+        *mode = CanvasToolMode::SelectAndDrag;
+    } else if let CanvasToolMode::ConnectArrow(ref entities) = *mode {
         let nodes: Vec<ArrowNode> = entities
             .iter()
             .filter_map(|&entity| {

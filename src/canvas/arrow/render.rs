@@ -41,7 +41,9 @@ pub(crate) fn update_and_draw_canvas_arrows(
     let selected_arrow = editor_q.single().ok().map(|w| w.arrow_entity);
     let (preview_col, active_col) = (Color::srgb(0.40, 0.78, 1.0), Color::srgb(1.0, 0.80, 0.20));
 
-    let invalid = Color::srgb(1., 0.25, 0.28);
+    let invalid = super::DELETE_COLOR;
+    let deleting = *mode == CanvasToolMode::Delete;
+    let hover_color = if deleting { invalid } else { HOVER_COLOR };
     // 連線模式即時預覽
     if let CanvasToolMode::ConnectArrow(ref active) = *mode {
         for (i, &ent) in active.iter().enumerate() {
@@ -101,7 +103,7 @@ pub(crate) fn update_and_draw_canvas_arrows(
             gizmos.rect_2d(pos, shape.size + Vec2::splat(14.), target);
             gizmos.rect_2d(pos, shape.size + Vec2::splat(18.), target.with_alpha(0.45));
         } else {
-            gizmos.rect_2d(pos, shape.size + Vec2::splat(7.), HOVER_COLOR);
+            gizmos.rect_2d(pos, shape.size + Vec2::splat(7.), hover_color);
         }
     }
     let mut outline = |entity| {
@@ -117,7 +119,7 @@ pub(crate) fn update_and_draw_canvas_arrows(
     for (arrow_ent, arrow, head_vis, lbl_vis, line_vis) in &arrows {
         let is_selected = selected_arrow == Some(arrow_ent);
         let hovered = hover.arrow == Some(arrow_ent);
-        if hovered {
+        if hovered && !deleting {
             for node in &arrow.nodes {
                 outline(node.entity);
             }
@@ -128,6 +130,8 @@ pub(crate) fn update_and_draw_canvas_arrows(
 
         let target_mat = if is_selected {
             assets.selected_material.clone()
+        } else if hovered && deleting {
+            assets.delete_material.clone()
         } else if hovered {
             assets.hover_material.clone()
         } else if let Some(col) = custom_color {
@@ -215,7 +219,7 @@ pub(crate) fn update_and_draw_canvas_arrows(
                     }
                     l_tf.translation = pos.extend(line_z + 2.);
                     color.0 = if hovered {
-                        HOVER_COLOR
+                        hover_color
                     } else {
                         Color::srgb(0.95, 0.96, 1.)
                     };

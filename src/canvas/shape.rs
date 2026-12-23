@@ -478,24 +478,40 @@ pub(super) fn detect_shape_click(
     modal_guard: ActiveModalGuard,
     window_q: Query<&Window, With<PrimaryWindow>>,
     mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
-    mut press: Local<Option<(Entity, Vec2)>>,
+    mut press: Local<Option<(Entity, Vec2, bool)>>,
     mut commands: Commands,
 ) {
-    if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {
+    if modal_guard.is_any_open() || matches!(*mode, CanvasToolMode::ConnectArrow(_)) {
         *press = None;
         return;
     }
     let cursor = window_q.single().ok().and_then(Window::cursor_position);
+    let deleting = *mode == CanvasToolMode::Delete;
+    let target = if deleting {
+        hover.shape.or(hover.arrow)
+    } else {
+        hover.shape
+    };
     if buttons.just_pressed(MouseButton::Left) {
-        *press = hover.shape.zip(cursor);
+        *press = target.zip(cursor).map(|(e, p)| (e, p, deleting));
     }
     if buttons.just_released(MouseButton::Left)
-        && let Some((entity, start)) = press.take()
-        && hover.shape == Some(entity)
+        && let Some((entity, start, was_deleting)) = press.take()
+        && deleting == was_deleting
+        && target == Some(entity)
         && cursor.is_some_and(|p| p.distance(start) <= 5.)
     {
-        bring_shape_to_front(Some(entity), &mut shapes);
-        commands.trigger(OpenShapeEditorEvent(entity));
+        use super::action::CanvasAction;
+        if !deleting {
+            bring_shape_to_front(Some(entity), &mut shapes);
+            commands.trigger(OpenShapeEditorEvent(entity));
+        } else if hover.shape.is_some() {
+            commands.queue(CanvasAction::DeleteShape(entity));
+        } else if hover.overlapping.is_empty() {
+            commands.queue(CanvasAction::DeleteArrow(entity));
+        } else {
+            commands.trigger(super::arrow::ChooseArrowEvent(hover.overlapping.clone()));
+        }
     }
 }
 

@@ -81,6 +81,7 @@ pub struct ArrowHeadAssets {
     pub mesh: Handle<Mesh>,
     pub line_mesh: Handle<Mesh>,
     pub material: Handle<ColorMaterial>,
+    pub delete_material: Handle<ColorMaterial>,
     pub hover_material: Handle<ColorMaterial>,
     pub selected_material: Handle<ColorMaterial>,
     pub custom_materials: HashMap<String, Handle<ColorMaterial>>,
@@ -110,6 +111,7 @@ pub fn setup_arrow_assets(
         mesh: meshes.add(tri),
         line_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
         material: materials.add(ColorMaterial::from_color(Color::srgb(0.88, 0.92, 0.98))),
+        delete_material: materials.add(ColorMaterial::from_color(DELETE_COLOR)),
         hover_material: materials.add(ColorMaterial::from_color(HOVER_COLOR)),
         selected_material: materials.add(ColorMaterial::from_color(Color::srgb(1.0, 0.80, 0.20))),
         custom_materials: HashMap::new(),
@@ -218,6 +220,10 @@ pub(super) fn spawn_styled_arrow(
 #[derive(Event)]
 pub(crate) struct ChooseArrowEvent(pub Vec<Entity>);
 
+#[derive(Component)]
+pub(crate) struct DeletePicker;
+
+pub(crate) const DELETE_COLOR: Color = Color::srgb(1., 0.25, 0.28);
 pub(crate) const HOVER_COLOR: Color = Color::srgb(0.18, 0.86, 1.);
 #[derive(Component)]
 #[require(Hovered)]
@@ -227,6 +233,8 @@ pub(crate) struct CanvasHover {
     pub arrow: Option<Entity>,
     pub shape: Option<Entity>,
     pub blocked: bool,
+    pub on_canvas: bool,
+    pub overlapping: Vec<Entity>,
 }
 
 pub(crate) fn detect_arrow_click(
@@ -239,7 +247,10 @@ pub(crate) fn detect_arrow_click(
     options: Query<(&ArrowOption, &Hovered)>,
     windows: Query<
         (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
-        With<vut::docking::window::SubWindowState>,
+        Or<(
+            With<vut::docking::window::SubWindowState>,
+            With<crate::ui::TopBar>,
+        )>,
     >,
     root: Query<&super::LayoutSettings>,
     routes: Res<ArrowRoutes>,
@@ -268,6 +279,7 @@ pub(crate) fn detect_arrow_click(
     let Some(cursor) = cursor_world(&window_q, &camera_q) else {
         return;
     };
+    hover.on_canvas = true;
     let shape = shapes
         .iter()
         .filter(|(_, tf, sh)| {
@@ -303,6 +315,12 @@ pub(crate) fn detect_arrow_click(
     hover.arrow = hits.first().copied();
     if hover.arrow.is_some() {
         hover.shape = None;
+    }
+    if *mode == CanvasToolMode::Delete {
+        if hits.len() > 1 {
+            hover.overlapping = hits;
+        }
+        return;
     }
     if !buttons.just_pressed(MouseButton::Left) {
         return;

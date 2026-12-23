@@ -361,6 +361,7 @@ fn spawn_editor_footer(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
 
 pub(super) fn choose_arrow(
     event: On<crate::canvas::arrow::ChooseArrowEvent>,
+    mode: Res<crate::canvas::CanvasToolMode>,
     mut commands: Commands,
     root: Res<UiRootEntity>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -392,9 +393,18 @@ pub(super) fn choose_arrow(
         GlassSurface::frosted(3),
         ZIndex(300),
     ));
+    let deleting = *mode == crate::canvas::CanvasToolMode::Delete;
+    if deleting {
+        panel.insert(crate::canvas::arrow::DeletePicker);
+    }
     let id = panel.id();
     panel.with_children(|win| {
-        BodyText::muted("Choose a connection").spawn(win, &env);
+        BodyText::muted(if deleting {
+            "Choose a connection to delete"
+        } else {
+            "Choose a connection"
+        })
+        .spawn(win, &env);
         win.spawn((
             ArrowEditorScrollBody,
             ScrollPosition::default(),
@@ -427,12 +437,32 @@ pub(super) fn choose_arrow(
                     text.push_str("  ·  ");
                     text.push_str(label);
                 }
-                let button = UiButton::outline(text)
-                    .on_click(move |cmds| {
-                        safe_despawn(cmds, id);
-                        cmds.trigger(OpenArrowEditorEvent(entity));
-                    })
-                    .spawn(list, &env);
+                let button = if deleting {
+                    // UiButton's default click callback also accepts secondary clicks.
+                    let button = UiButton::outline(text).spawn(list, &env);
+                    list.commands().entity(button).observe(
+                        move |click: On<PointerClick>,
+                              mut cmds: Commands,
+                              mode: Res<crate::canvas::CanvasToolMode>| {
+                            if click.button == PointerButton::Primary
+                                && *mode == crate::canvas::CanvasToolMode::Delete
+                            {
+                                safe_despawn(&mut cmds, id);
+                                cmds.queue(crate::canvas::action::CanvasAction::DeleteArrow(
+                                    entity,
+                                ));
+                            }
+                        },
+                    );
+                    button
+                } else {
+                    UiButton::outline(text)
+                        .on_click(move |cmds| {
+                            safe_despawn(cmds, id);
+                            cmds.trigger(OpenArrowEditorEvent(entity));
+                        })
+                        .spawn(list, &env)
+                };
                 list.commands()
                     .entity(button)
                     .insert(crate::canvas::arrow::ArrowOption(entity));
