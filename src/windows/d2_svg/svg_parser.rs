@@ -215,7 +215,8 @@ fn fix_element_colors(
 
     // Preserve explicit D2 paints, including black and paths with no theme class.
     let fill = style_val(style, "fill").unwrap_or(orig_fill);
-    let target_fill = if fill.starts_with("url(") || class_attr.contains("sketch-overlay") {
+    let sketch_overlay = class_attr.contains("sketch-overlay");
+    let target_fill = if fill.starts_with("url(") || sketch_overlay {
         Some("none")
     } else if !fill.is_empty() {
         (fill != orig_fill).then_some(fill)
@@ -223,7 +224,13 @@ fn fix_element_colors(
         resolved_fill.or((tag_kind == "path").then_some("none"))
     };
 
-    let target_stroke: Option<&str> = resolved_stroke;
+    // D2 draws the actual outline on a separate rough path. The texture
+    // overlay must not inherit the preview root's solid stroke across dash gaps.
+    let target_stroke = if sketch_overlay {
+        Some("none")
+    } else {
+        resolved_stroke
+    };
 
     let mut out = raw_tag.to_string();
 
@@ -615,4 +622,32 @@ fn preview_keeps_explicit_shape_fills_and_theme_fallbacks() {
         .map(|n| n.attribute("fill").unwrap())
         .collect();
     assert_eq!(fills, ["#000000", "#3488F9", "#F34B55", "#abcdef", "none"]);
+}
+
+#[test]
+fn dashed_sketch_overlay_does_not_cover_gaps() {
+    let vector = d2_dash_svg_to_smil(
+        r##"<svg viewBox="0 0 80 40">
+      <style>.stroke-B1 {stroke:#000000;}</style>
+      <g class="shape">
+        <path d="M10,10 L70,10 L70,30 L10,30 Z" fill="#ff0000" stroke="#0000ff" style="stroke-width:2;stroke-dasharray:8,8"/>
+        <rect class="sketch-overlay-bright" x="10" y="10" width="60" height="20" fill="url(#paper)"/>
+      </g>
+      <rect x="10" y="34" width="60" height="4" fill="none" stroke="#000000"/>
+    </svg>"##,
+    );
+    let scene = vut::AnimatedVector::from_svg_str(&vector).unwrap();
+    let pixels = vut::vector::raster::rasterize_vector_document(
+        &scene.document,
+        80,
+        40,
+        [0, 0, 0, 255],
+        Default::default(),
+    )
+    .unwrap();
+    let pixel = |x: usize, y: usize| &pixels.data()[4 * (80 * y + x)..4 * (80 * y + x + 1)];
+    assert_eq!(pixel(14, 9), [0, 0, 255, 255]);
+    assert_eq!(pixel(22, 9), [0, 0, 0, 0]);
+    assert_eq!(pixel(22, 10), [255, 0, 0, 255]);
+    assert_eq!(pixel(22, 33), [0, 0, 0, 255]);
 }
