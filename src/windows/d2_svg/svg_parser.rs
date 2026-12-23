@@ -225,7 +225,7 @@ fn fix_element_colors(
     };
 
     // D2 draws the actual outline on a separate rough path. The texture
-    // overlay must not inherit the preview root's solid stroke across dash gaps.
+    // overlay must not inherit a parent group's solid stroke across dash gaps.
     let target_stroke = if sketch_overlay {
         Some("none")
     } else {
@@ -278,12 +278,6 @@ fn fix_element_colors(
 pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(svg);
     let (css_fills, css_strokes) = parse_d2_css_colors(svg);
-
-    let root_stroke = css_strokes
-        .get("stroke-B1")
-        .or_else(|| css_strokes.get("stroke-N1"))
-        .map(|s| s.as_str())
-        .unwrap_or("#0D32B2");
 
     let inner = svg
         .split_once('>')
@@ -437,9 +431,11 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     }
     paths_done.push_str(cur);
 
+    // Only D2 shapes and connections with a stroke should draw outlines.
+    // Fill-only label backgrounds inherit the SVG default of no stroke.
     let svg_ns = ["http://w3.org", "/2000/svg"].concat();
     let out = format!(
-        r#"<?xml version="1.0" encoding="utf-8"?><svg xmlns="{svg_ns}" fill="none" stroke="{root_stroke}" stroke-width="2" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
+        r#"<?xml version="1.0" encoding="utf-8"?><svg xmlns="{svg_ns}" fill="none" stroke="none" stroke-width="2" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
     );
     expand_d2_arrow_markers(&out)
 }
@@ -650,4 +646,34 @@ fn dashed_sketch_overlay_does_not_cover_gaps() {
     assert_eq!(pixel(22, 9), [0, 0, 0, 0]);
     assert_eq!(pixel(22, 10), [255, 0, 0, 255]);
     assert_eq!(pixel(22, 33), [0, 0, 0, 255]);
+}
+
+#[test]
+fn arrow_label_background_has_no_inherited_outline() {
+    let vector = d2_dash_svg_to_smil(
+        r##"<svg viewBox="0 0 80 60">
+        <style>.stroke-B1 {stroke:#0000ff;}</style>
+        <rect x="0" y="0" width="80" height="60" fill="#ffffff" stroke-width="0"/>
+        <g>
+          <path class="connection stroke-B1" d="M40 0 L40 60" fill="none"/>
+          <rect x="19" y="16" width="42" height="27" rx="10" fill="#ffff00"/>
+          <text x="40" y="35" class="text-italic" style="text-anchor:middle;font-size:16px">Hello</text>
+        </g>
+        <rect x="3" y="3" width="10" height="10" stroke="#ff0000" fill="none"/>
+        </svg>"##,
+    );
+    let scene = vut::AnimatedVector::from_svg_str(&vector).unwrap();
+    let pixels = vut::vector::raster::rasterize_vector_document(
+        &scene.document,
+        80,
+        60,
+        [0, 0, 0, 255],
+        Default::default(),
+    )
+    .unwrap();
+    let pixel = |x: usize, y: usize| &pixels.data()[4 * (80 * y + x)..4 * (80 * y + x + 1)];
+    assert_eq!(pixel(18, 29), [255, 255, 255, 255]);
+    assert_eq!(pixel(19, 29), [255, 255, 0, 255]);
+    assert_eq!(pixel(40, 8), [0, 0, 255, 255]);
+    assert_eq!(pixel(3, 8), [255, 0, 0, 255]);
 }
