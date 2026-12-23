@@ -62,15 +62,18 @@ pub(super) fn spawn_engine_control(row: &mut ChildSpawnerCommands, env: &VutEnvi
         env,
         IconTrigger {
             svg: icon!("settings-2"),
-            label: "Engine: dagre".into(),
+            label: "Engine: Default".into(),
             marker: ToolbarEngineLabel,
         },
         110.0,
         None,
         move |menu| {
+            spawn_dropdown_option(menu, "Default", |commands| {
+                commands.queue(CanvasAction::Engine(None));
+            });
             for engine in engines {
                 spawn_dropdown_option(menu, engine.as_d2(), move |commands| {
-                    commands.queue(CanvasAction::Engine(engine));
+                    commands.queue(CanvasAction::Engine(Some(engine)));
                 });
             }
         },

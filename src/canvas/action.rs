@@ -34,7 +34,7 @@ pub enum CanvasAction {
     DeleteArrow(Entity),
     Layout(LayoutSettings),
     Theme(u32),
-    Engine(D2LayoutEngine),
+    Engine(Option<D2LayoutEngine>),
     ToggleSketch,
     Import(import::ParsedGraph),
     Undo,
@@ -290,18 +290,20 @@ impl CanvasAction {
                 match self {
                     Theme(0) => vars.remove_d2_config("theme-id"),
                     Theme(id) => vars.set_d2_config("theme-id", id.to_string()),
-                    Engine(engine) => vars.set_d2_config("layout-engine", engine.as_d2()),
+                    Engine(None) => vars.remove_d2_config("layout-engine"),
+                    Engine(Some(engine)) => vars.set_d2_config("layout-engine", engine.as_d2()),
                     ToggleSketch if vars.get_d2_config("sketch") == Some("true") => {
                         vars.remove_d2_config("sketch")
                     }
                     ToggleSketch => vars.set_d2_config("sketch", "true"),
                     _ => unreachable!(),
                 }
-                let empty = vars.d2_config.is_empty() && vars.vars.is_empty();
+                let empty = vars.is_empty();
                 set_component(world, (!empty).then_some(vars));
             }
             Import(graph) => {
                 set_component::<LayoutSettings>(world, None);
+                set_component::<CanvasVars>(world, None);
                 clear_graph(world);
                 world.resource_scope(|world, assets: Mut<ArrowHeadAssets>| {
                     import::spawn_import(&mut world.commands(), &assets, graph);

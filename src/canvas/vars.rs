@@ -131,6 +131,10 @@ pub struct CanvasVars {
 }
 
 impl CanvasVars {
+    pub fn is_empty(&self) -> bool {
+        self.d2_config.is_empty() && self.vars.is_empty()
+    }
+
     pub fn get_d2_config(&self, key: &str) -> Option<&str> {
         self.d2_config
             .iter()
@@ -166,7 +170,7 @@ impl CanvasVars {
 
 impl fmt::Display for CanvasVars {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.d2_config.is_empty() && self.vars.is_empty() {
+        if self.is_empty() {
             return Ok(());
         }
 

@@ -554,7 +554,7 @@ fn sync_settings(
     for e in &engine {
         update(
             e,
-            &format!("Engine: {}", value("layout-engine").unwrap_or("dagre")),
+            &format!("Engine: {}", value("layout-engine").unwrap_or("Default")),
         );
     }
     for e in &sketch {

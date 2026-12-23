@@ -86,12 +86,27 @@ fn init_d2_source_code_window(
 }
 
 fn sync_textarea_to_state(
+    mut commands: Commands,
+    configs: Query<(Entity, &CanvasVars)>,
     area_q: Query<&ImeInputBox, (With<D2SourceCodeTextArea>, Changed<ImeInputBox>)>,
     mut state: ResMut<D2SourceState>,
 ) {
     for input in &area_q {
         if state.code != input.value {
             state.code = input.value.clone();
+            let vars = crate::canvas::import::source_vars(&state.code);
+            match (configs.single().ok(), vars) {
+                (Some((e, old)), Some(new)) if *old != new => {
+                    commands.entity(e).insert(new);
+                }
+                (Some((e, _)), None) => {
+                    commands.entity(e).despawn();
+                }
+                (None, Some(new)) => {
+                    commands.spawn(new);
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -541,4 +556,39 @@ fn source_editor_reflows_with_window_body() {
     }
     assert!(heights[1] > heights[0]);
     assert_eq!(heights[0], heights[2]);
+}
+
+#[cfg(test)]
+#[test]
+fn source_edits_replace_toolbar_vars() {
+    let mut app = App::new();
+    app.init_resource::<D2SourceState>()
+        .add_systems(Update, sync_textarea_to_state);
+    let world = app.world_mut();
+    let root = world.spawn_empty().id();
+    world.commands().entity(root).with_children(|body| {
+        SourceEditor("vars.d2-config.theme-id: 3\nvars.d2-config.sketch: true\na -> b")
+            .spawn(body, &VutEnvironment::default());
+    });
+    world.flush();
+    app.update();
+    let world = app.world_mut();
+    let vars = world.query::<&CanvasVars>().single(world).unwrap();
+    assert_eq!(vars.get_d2_config("theme-id"), Some("3"));
+    assert_eq!(vars.get_d2_config("sketch"), Some("true"));
+    let area = world
+        .query_filtered::<Entity, With<D2SourceCodeTextArea>>()
+        .single(world)
+        .unwrap();
+    world.get_mut::<ImeInputBox>(area).unwrap().value =
+        "vars: {d2-config: {theme-id: 5}}\na -> b".into();
+    app.update();
+    let world = app.world_mut();
+    let vars = world.query::<&CanvasVars>().single(world).unwrap();
+    assert_eq!(vars.get_d2_config("theme-id"), Some("5"));
+    assert_eq!(vars.get_d2_config("sketch"), None);
+    world.get_mut::<ImeInputBox>(area).unwrap().value = "a -> b".into();
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query::<&CanvasVars>().iter(world).count(), 0);
 }

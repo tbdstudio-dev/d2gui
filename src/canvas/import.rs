@@ -1,5 +1,5 @@
 use super::{
-    ArrowNode, CanvasShape,
+    ArrowNode, CanvasShape, CanvasVars,
     arrow::{ArrowDirection, ArrowHeadAssets, ArrowStyle, CanvasArrow, spawn_styled_arrow},
     document::ArrowData,
     shape::{
@@ -12,6 +12,7 @@ use bevy::prelude::*;
 #[derive(Default)]
 pub(crate) struct ParsedGraph {
     settings: super::LayoutSettings,
+    vars: CanvasVars,
     shapes: Vec<CanvasShape>,
     arrows: Vec<ArrowData>,
 }
@@ -164,6 +165,45 @@ fn block(rhs: &str) -> (&str, &str) {
     } else {
         (rhs.trim(), "")
     }
+}
+
+// Preserve raw values (including quoted strings and nested maps) when rebuilding D2.
+fn read_vars(vars: &mut CanvasVars, head: &str, rhs: &str) -> bool {
+    let entries = if head == "vars" {
+        statements(block(rhs).1)
+    } else if let Some(key) = head.strip_prefix("vars.") {
+        vec![format!("{key}:{rhs}")]
+    } else {
+        return false;
+    };
+    for entry in entries {
+        let Some((key, raw)) = entry.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if key == "d2-config" {
+            for setting in statements(block(raw).1) {
+                if let Some((name, value)) = setting.split_once(':') {
+                    vars.set_d2_config(name.trim(), value.trim());
+                }
+            }
+        } else if let Some(name) = key.strip_prefix("d2-config.") {
+            vars.set_d2_config(name, raw.trim());
+        } else {
+            vars.set_var(key, raw.trim());
+        }
+    }
+    true
+}
+
+pub(crate) fn source_vars(code: &str) -> Option<CanvasVars> {
+    let mut vars = CanvasVars::default();
+    for line in statements(code) {
+        if let Some((head, rhs)) = line.split_once(':') {
+            read_vars(&mut vars, head.trim(), rhs);
+        }
+    }
+    (!vars.is_empty()).then_some(vars)
 }
 
 fn read_font(font: &mut LabelFont, key: &str, raw: &str) {
@@ -376,6 +416,9 @@ impl Parser {
                 (line.as_str(), "")
             };
             let head = head.trim();
+            if scope.is_empty() && read_vars(&mut self.graph.vars, head, rhs) {
+                continue;
+            }
             if matches!(head, "layout" | "direction") {
                 let settings = if scope.is_empty() {
                     &mut self.graph.settings
@@ -511,9 +554,13 @@ pub(crate) fn spawn_import(
 ) {
     let ParsedGraph {
         settings,
+        vars,
         mut shapes,
         arrows: parsed_arrows,
     } = graph;
+    if !vars.is_empty() {
+        commands.spawn(vars);
+    }
     if let Some(settings) = settings.explicit() {
         commands.spawn(settings);
     }
@@ -595,6 +642,8 @@ pub fn spawn_initial_canvas(mut commands: Commands, arrow_assets: Res<ArrowHeadA
     let loaded_code = get_saved_d2_code();
     if let Some(graph) = parse(&loaded_code) {
         spawn_import(&mut commands, &arrow_assets, graph);
+    } else if let Some(vars) = source_vars(&loaded_code) {
+        commands.spawn(vars);
     }
 }
 

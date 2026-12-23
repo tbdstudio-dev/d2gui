@@ -790,3 +790,63 @@ fn d2_dimensions_preserve_canvas_bounds_and_survive_history() {
     Cancel.apply(&mut w);
     assert!(w.resource::<D2SourceState>().code.contains("width: 320"));
 }
+
+#[test]
+fn imported_vars_survive_theme_sketch_and_engine_changes() {
+    let mut w = setup();
+    let source = r#"vars: {
+  d2-config: {theme-id: 3; sketch: true; layout-engine: elk; pad: 20}
+  accent: "blue"
+}
+a -> b"#;
+    Import(import::parse(source).unwrap()).apply(&mut w);
+    Theme(4).apply(&mut w);
+    let code = &w.resource::<D2SourceState>().code;
+    for item in [
+        "theme-id: 4",
+        "sketch: true",
+        "layout-engine: elk",
+        "pad: 20",
+        "accent: \"blue\"",
+    ] {
+        assert!(code.contains(item), "{code}");
+    }
+    ToggleSketch.apply(&mut w);
+    Engine(Some(D2LayoutEngine::Dagre)).apply(&mut w);
+    let code = &w.resource::<D2SourceState>().code;
+    assert!(!code.contains("sketch:"));
+    assert!(code.contains("theme-id: 4"));
+    assert!(code.contains("layout-engine: dagre"));
+    Theme(0).apply(&mut w);
+    let code = &w.resource::<D2SourceState>().code;
+    assert!(!code.contains("theme-id:"));
+    assert!(code.contains("pad: 20"));
+    Import(import::parse("x -> y").unwrap()).apply(&mut w);
+    assert!(!w.resource::<D2SourceState>().code.contains("vars:"));
+    Undo.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("pad: 20"));
+}
+
+#[test]
+fn default_engine_removes_only_the_explicit_layout_engine() {
+    let mut w = setup();
+    Engine(Some(D2LayoutEngine::Dagre)).apply(&mut w);
+    Engine(None).apply(&mut w);
+    assert!(!w.resource::<D2SourceState>().code.contains("vars:"));
+    assert!(w.query::<&CanvasVars>().iter(&w).next().is_none());
+
+    Theme(3).apply(&mut w);
+    ToggleSketch.apply(&mut w);
+    let original = w.resource::<D2SourceState>().code.clone();
+    Engine(Some(D2LayoutEngine::Elk)).apply(&mut w);
+    Engine(None).apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, original);
+    Undo.apply(&mut w);
+    assert!(
+        w.resource::<D2SourceState>()
+            .code
+            .contains("layout-engine: elk")
+    );
+    Redo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, original);
+}
