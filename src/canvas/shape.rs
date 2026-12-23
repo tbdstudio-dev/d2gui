@@ -10,7 +10,6 @@ mod sql_table;
 mod style;
 mod text;
 use super::CanvasToolMode;
-use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
 pub use basic::{BASIC_KINDS, BasicShape, BasicShapeKind};
@@ -445,6 +444,8 @@ fn on_shape_drag(
 
 fn on_shape_click_for_connect(
     mut click: On<PointerClick>,
+    nodes: Query<&CanvasShape>,
+    root: Query<&super::LayoutSettings>,
     mut mode: ResMut<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
     mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
@@ -459,70 +460,42 @@ fn on_shape_click_for_connect(
         return;
     }
     click.propagate(false);
+    if let Some(&last) = entities.last()
+        && let (Ok(from), Ok(to)) = (nodes.get(last), nodes.get(click.entity))
+        && super::grid::GridRules::new(root.single().copied().unwrap_or_default(), nodes.iter())
+            .forbidden(&from.id, &to.id)
+    {
+        return;
+    }
     bring_shape_to_front(Some(click.entity), &mut shapes);
     entities.push(click.entity);
 }
 
 pub(super) fn detect_shape_click(
+    hover: Res<super::arrow::CanvasHover>,
     buttons: Res<ButtonInput<MouseButton>>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
-    dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
-    camera_q: Query<(&Camera, &GlobalTransform)>,
-    mut shapes: Query<(Entity, &mut Transform, &CanvasShape)>,
-    mut press_pos: Local<Option<Vec2>>,
+    mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
+    mut press: Local<Option<(Entity, Vec2)>>,
     mut commands: Commands,
 ) {
     if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {
-        *press_pos = None;
+        *press = None;
         return;
     }
-    let (Ok(win), Ok((cam, cam_tf))) = (window_q.single(), camera_q.single()) else {
-        return;
-    };
-    if is_cursor_over_dropdown(win, &dropdown_q) {
-        *press_pos = None;
-        return;
-    }
-    let Some(cursor_screen) = win.cursor_position() else {
-        return;
-    };
+    let cursor = window_q.single().ok().and_then(Window::cursor_position);
     if buttons.just_pressed(MouseButton::Left) {
-        *press_pos = Some(cursor_screen);
+        *press = hover.shape.zip(cursor);
     }
-    if buttons.just_released(MouseButton::Left) {
-        let Some(start) = press_pos.take() else {
-            return;
-        };
-        if start.distance(cursor_screen) > 5.0 {
-            return;
-        }
-        let Ok(cursor) = cam.viewport_to_world_2d(cam_tf, cursor_screen) else {
-            return;
-        };
-        let mut sorted: Vec<(Entity, f32, Vec2, Vec2)> = shapes
-            .iter()
-            .map(|(ent, tf, sh)| {
-                (
-                    ent,
-                    tf.translation.z,
-                    tf.translation.truncate(),
-                    sh.size * 0.5,
-                )
-            })
-            .collect();
-        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
-
-        for (ent, _, pos, half) in sorted {
-            if (cursor.x - pos.x).abs() <= half.x && (cursor.y - pos.y).abs() <= half.y {
-                let mut z_query =
-                    shapes.transmute_lens_filtered::<(Entity, &mut Transform), With<CanvasShape>>();
-                bring_shape_to_front(Some(ent), &mut z_query.query());
-                commands.trigger(OpenShapeEditorEvent(ent));
-                return;
-            }
-        }
+    if buttons.just_released(MouseButton::Left)
+        && let Some((entity, start)) = press.take()
+        && hover.shape == Some(entity)
+        && cursor.is_some_and(|p| p.distance(start) <= 5.)
+    {
+        bring_shape_to_front(Some(entity), &mut shapes);
+        commands.trigger(OpenShapeEditorEvent(entity));
     }
 }
 

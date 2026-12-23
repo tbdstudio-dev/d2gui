@@ -87,8 +87,13 @@ fn on_delete_shape_editor(
     close_all_dropdowns(&mut portal_q, None);
 
     for (win_ent, ed) in &ed_q {
-        commands.queue(CanvasAction::DeleteShape(ed.shape_entity));
-        safe_despawn(&mut commands, win_ent);
+        let target = ed.shape_entity;
+        commands.queue(CanvasAction::DeleteShape(target));
+        commands.queue(move |world: &mut World| {
+            if world.get::<CanvasShape>(target).is_none() {
+                safe_despawn(&mut world.commands(), win_ent);
+            }
+        });
     }
 }
 

@@ -6,7 +6,10 @@ use super::{ArrowHeadAssets, ArrowHeadVisual, ArrowLabelVisual, ArrowLineVisual,
 use crate::canvas::{CanvasShape, CanvasToolMode};
 use crate::windows::arrow_editor_modal::ArrowEditorWindow;
 
-pub fn update_and_draw_canvas_arrows(
+use super::{ArrowRoutes, CanvasHover, HOVER_COLOR, routes::Route};
+pub(crate) fn update_and_draw_canvas_arrows(
+    routes: Res<ArrowRoutes>,
+    hover: Res<CanvasHover>,
     mut gizmos: Gizmos,
     mode: Res<CanvasToolMode>,
     mut assets: ResMut<ArrowHeadAssets>,
@@ -29,7 +32,7 @@ pub fn update_and_draw_canvas_arrows(
         (Without<CanvasShape>, Without<Text2d>),
     >,
     mut labels: Query<
-        (&mut Text2d, &mut Transform, &mut Visibility),
+        (&mut Text2d, &mut Transform, &mut Visibility, &mut TextColor),
         (Without<CanvasShape>, Without<Mesh2d>),
     >,
     window_q: Query<&Window, With<PrimaryWindow>>,
@@ -38,6 +41,7 @@ pub fn update_and_draw_canvas_arrows(
     let selected_arrow = editor_q.single().ok().map(|w| w.arrow_entity);
     let (preview_col, active_col) = (Color::srgb(0.40, 0.78, 1.0), Color::srgb(1.0, 0.80, 0.20));
 
+    let invalid = Color::srgb(1., 0.25, 0.28);
     // 連線模式即時預覽
     if let CanvasToolMode::ConnectArrow(ref active) = *mode {
         for (i, &ent) in active.iter().enumerate() {
@@ -75,19 +79,57 @@ pub fn update_and_draw_canvas_arrows(
                 let pos = tf.translation.truncate();
                 let dir = cursor - pos;
                 if dir.length_squared() > 1.0 {
-                    gizmos.line_2d(clip_edge(pos, dir, sh.size * 0.5), cursor, active_col);
-                    gizmos.circle_2d(cursor, 4.0, active_col);
+                    let color = if hover.blocked { invalid } else { active_col };
+                    gizmos.line_2d(clip_edge(pos, dir, sh.size * 0.5), cursor, color);
+                    gizmos.circle_2d(cursor, 4.0, color);
                 }
             }
         }
     }
 
+    if let Some(entity) = hover.shape
+        && let Ok((tf, shape)) = shapes.get(entity)
+    {
+        let pos = tf.translation.truncate();
+        if let CanvasToolMode::ConnectArrow(_) = *mode {
+            // Leave the selected outline visible when targeting a self-loop.
+            let target = if hover.blocked {
+                invalid
+            } else {
+                Color::srgb(0.28, 1.0, 0.62)
+            };
+            gizmos.rect_2d(pos, shape.size + Vec2::splat(14.), target);
+            gizmos.rect_2d(pos, shape.size + Vec2::splat(18.), target.with_alpha(0.45));
+        } else {
+            gizmos.rect_2d(pos, shape.size + Vec2::splat(7.), HOVER_COLOR);
+        }
+    }
+    let mut outline = |entity| {
+        if let Ok((tf, shape)) = shapes.get(entity) {
+            gizmos.rect_2d(
+                tf.translation.truncate(),
+                shape.size + Vec2::splat(7.),
+                HOVER_COLOR,
+            );
+        }
+    };
+
     for (arrow_ent, arrow, head_vis, lbl_vis, line_vis) in &arrows {
         let is_selected = selected_arrow == Some(arrow_ent);
+        let hovered = hover.arrow == Some(arrow_ent);
+        if hovered {
+            for node in &arrow.nodes {
+                outline(node.entity);
+            }
+        }
+        let raised = hovered || is_selected;
+        let line_z = if raised { 4. } else { 1. };
         let custom_color = arrow.style.stroke.as_deref().and_then(parse_hex_color);
 
         let target_mat = if is_selected {
             assets.selected_material.clone()
+        } else if hovered {
+            assets.hover_material.clone()
         } else if let Some(col) = custom_color {
             assets.get_or_insert_color(arrow.style.stroke.as_ref().unwrap(), col, &mut materials)
         } else {
@@ -99,8 +141,8 @@ pub fn update_and_draw_canvas_arrows(
             .stroke_width
             .map(|w| (w as f32).clamp(1.5, 12.0))
             .unwrap_or(2.0);
-        let thickness = if is_selected {
-            base_thickness + 1.0
+        let thickness = if raised {
+            base_thickness + 2.5
         } else {
             base_thickness
         };
@@ -108,124 +150,75 @@ pub fn update_and_draw_canvas_arrows(
         let has_start = arrow.direction.has_start_head();
         let has_end = arrow.direction.has_end_head();
 
-        let mut loop_idx = 0usize;
         let mut midpoints = Vec::new();
-
-        for (seg_idx, pair) in arrow.nodes.windows(2).enumerate() {
-            let line_slot = &line_vis.0[seg_idx * 4..(seg_idx + 1) * 4];
-            for &le in line_slot {
-                if let Ok((_, mut lvis, _)) = visuals.get_mut(le) {
-                    *lvis = Visibility::Hidden;
-                }
-            }
-            let start_head_ent = head_vis.0.get(seg_idx * 2).copied();
-            let end_head_ent = head_vis.0.get(seg_idx * 2 + 1).copied();
-            for h_ent in [start_head_ent, end_head_ent].into_iter().flatten() {
-                if let Ok((_, mut vis, _)) = visuals.get_mut(h_ent) {
+        for (i, lines) in line_vis.0.chunks_exact(4).enumerate() {
+            let heads = &head_vis.0[i * 2..i * 2 + 2];
+            for &entity in lines.iter().chain(heads) {
+                if let Ok((_, mut vis, _)) = visuals.get_mut(entity) {
                     *vis = Visibility::Hidden;
                 }
             }
-
-            if pair[0].entity == pair[1].entity {
-                if let Ok((tf, sh)) = shapes.get(pair[0].entity) {
-                    let pts = self_loop_pts(tf, sh, loop_idx);
-                    midpoints.push(pts[2] + Vec2::new(0.0, 12.0));
-
-                    let start_pt = if has_start {
-                        pts[0] + Vec2::X * 8.0
-                    } else {
-                        pts[0]
-                    };
-                    let end_pt = if has_end {
-                        pts[4] + Vec2::Y * 8.0
-                    } else {
-                        pts[4]
-                    };
-                    let loop_pts = [start_pt, pts[1], pts[2], pts[3], end_pt];
-
-                    for (w_idx, w) in loop_pts.windows(2).enumerate() {
-                        if let Some(&le) = line_slot.get(w_idx) {
-                            if let Ok((mut ltf, mut lvis, mut lmat)) = visuals.get_mut(le) {
-                                place_line_mesh(&mut ltf, w[0], w[1], thickness, 1.0);
-                                lmat.0 = target_mat.clone();
-                                *lvis = Visibility::Inherited;
-                            }
-                        }
-                    }
-
-                    if has_start {
-                        if let Some(h_ent) = start_head_ent {
-                            if let Ok((mut h_tf, mut vis, mut hmat)) = visuals.get_mut(h_ent) {
-                                h_tf.translation = pts[0].extend(2.0);
-                                h_tf.rotation = Quat::from_rotation_z(std::f32::consts::PI);
-                                hmat.0 = target_mat.clone();
-                                *vis = Visibility::Inherited;
-                            }
-                        }
-                    }
-                    if has_end {
-                        if let Some(h_ent) = end_head_ent {
-                            if let Ok((mut h_tf, mut vis, mut hmat)) = visuals.get_mut(h_ent) {
-                                h_tf.translation = pts[4].extend(2.0);
-                                h_tf.rotation = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
-                                hmat.0 = target_mat.clone();
-                                *vis = Visibility::Inherited;
-                            }
-                        }
-                    }
-                    loop_idx += 1;
+            let Some(route) = routes.paths.get(&(arrow_ent, i)) else {
+                continue;
+            };
+            let straight;
+            let points: &[Vec2] = match route {
+                Route::Straight(a, b) => {
+                    midpoints.push((*a + *b) * 0.5 + Vec2::Y * 12.);
+                    straight = [*a, *b];
+                    &straight
                 }
-            } else {
-                loop_idx = 0;
-                if let (Ok(a), Ok(b)) = (shapes.get(pair[0].entity), shapes.get(pair[1].entity)) {
-                    if let Some((s, e)) = seg_ends(a, b) {
-                        midpoints.push((s + e) * 0.5 + Vec2::new(0.0, 12.0));
-                        let dir = (e - s).normalize_or_zero();
-                        let line_start = if has_start { s + dir * 8.0 } else { s };
-                        let line_end = if has_end { e - dir * 8.0 } else { e };
-
-                        if (line_end - line_start).dot(dir) > 0.0 {
-                            if let Some(&le) = line_slot.first() {
-                                if let Ok((mut ltf, mut lvis, mut lmat)) = visuals.get_mut(le) {
-                                    place_line_mesh(&mut ltf, line_start, line_end, thickness, 1.0);
-                                    lmat.0 = target_mat.clone();
-                                    *lvis = Visibility::Inherited;
-                                }
-                            }
-                        }
-
-                        if has_start {
-                            if let Some(h_ent) = start_head_ent {
-                                if let Ok((mut h_tf, mut vis, mut hmat)) = visuals.get_mut(h_ent) {
-                                    h_tf.translation = s.extend(2.0);
-                                    h_tf.rotation = Quat::from_rotation_z((-dir.y).atan2(-dir.x));
-                                    hmat.0 = target_mat.clone();
-                                    *vis = Visibility::Inherited;
-                                }
-                            }
-                        }
-                        if has_end {
-                            if let Some(h_ent) = end_head_ent {
-                                if let Ok((mut h_tf, mut vis, mut hmat)) = visuals.get_mut(h_ent) {
-                                    h_tf.translation = e.extend(2.0);
-                                    h_tf.rotation = Quat::from_rotation_z(dir.y.atan2(dir.x));
-                                    hmat.0 = target_mat.clone();
-                                    *vis = Visibility::Inherited;
-                                }
-                            }
-                        }
-                    }
+                Route::Loop(pts) => {
+                    midpoints.push(pts[2] + Vec2::Y * 12.);
+                    pts
+                }
+            };
+            let last = points.len() - 1;
+            for (j, pair) in points.windows(2).enumerate() {
+                let dir = (pair[1] - pair[0]).normalize_or_zero();
+                let start = if j == 0 && has_start {
+                    pair[0] + dir * 8.
+                } else {
+                    pair[0]
+                };
+                let end = if j + 1 == last && has_end {
+                    pair[1] - dir * 8.
+                } else {
+                    pair[1]
+                };
+                if (end - start).dot(dir) > 0.
+                    && let Ok((mut tf, mut vis, mut mat)) = visuals.get_mut(lines[j])
+                {
+                    place_line_mesh(&mut tf, start, end, thickness, line_z);
+                    mat.0 = target_mat.clone();
+                    *vis = Visibility::Inherited;
+                }
+            }
+            for (entity, show, tip, from) in [
+                (heads[0], has_start, points[0], points[1]),
+                (heads[1], has_end, points[last], points[last - 1]),
+            ] {
+                if show && let Ok((mut tf, mut vis, mut mat)) = visuals.get_mut(entity) {
+                    tf.translation = tip.extend(line_z + 1.);
+                    tf.rotation = Quat::from_rotation_z((tip - from).to_angle());
+                    mat.0 = target_mat.clone();
+                    *vis = Visibility::Inherited;
                 }
             }
         }
 
-        if let Ok((mut t2d, mut l_tf, mut l_vis)) = labels.get_mut(lbl_vis.0) {
+        if let Ok((mut t2d, mut l_tf, mut l_vis, mut color)) = labels.get_mut(lbl_vis.0) {
             match (&arrow.label, midpoints.get(midpoints.len() / 2)) {
                 (Some(txt), Some(&pos)) if !txt.is_empty() => {
                     if t2d.0 != *txt {
                         t2d.0 = txt.clone();
                     }
-                    l_tf.translation = pos.extend(3.0);
+                    l_tf.translation = pos.extend(line_z + 2.);
+                    color.0 = if hovered {
+                        HOVER_COLOR
+                    } else {
+                        Color::srgb(0.95, 0.96, 1.)
+                    };
                     *l_vis = Visibility::Inherited;
                 }
                 _ => *l_vis = Visibility::Hidden,

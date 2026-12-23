@@ -1,10 +1,13 @@
 mod geometry;
 mod render;
+mod routes;
+pub(crate) use routes::{ArrowRoutes, route_arrows};
 mod style;
 
-pub use render::update_and_draw_canvas_arrows;
+pub(crate) use render::update_and_draw_canvas_arrows;
 pub use style::{ArrowDirection, ArrowStyle};
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
@@ -14,7 +17,7 @@ use std::fmt;
 use super::{CanvasShape, CanvasToolMode};
 use crate::ui::dropdown::{DropdownPortal, is_cursor_over_dropdown};
 use crate::windows::{ActiveModalGuard, safe_despawn};
-use geometry::{cursor_world, dist_to_seg, seg_ends, self_loop_pts};
+use geometry::cursor_world;
 
 #[derive(Event, Debug, Clone, Copy)]
 pub struct OpenArrowEditorEvent(pub Entity);
@@ -78,6 +81,7 @@ pub struct ArrowHeadAssets {
     pub mesh: Handle<Mesh>,
     pub line_mesh: Handle<Mesh>,
     pub material: Handle<ColorMaterial>,
+    pub hover_material: Handle<ColorMaterial>,
     pub selected_material: Handle<ColorMaterial>,
     pub custom_materials: HashMap<String, Handle<ColorMaterial>>,
 }
@@ -106,6 +110,7 @@ pub fn setup_arrow_assets(
         mesh: meshes.add(tri),
         line_mesh: meshes.add(Rectangle::new(1.0, 1.0)),
         material: materials.add(ColorMaterial::from_color(Color::srgb(0.88, 0.92, 0.98))),
+        hover_material: materials.add(ColorMaterial::from_color(HOVER_COLOR)),
         selected_material: materials.add(ColorMaterial::from_color(Color::srgb(1.0, 0.80, 0.20))),
         custom_materials: HashMap::new(),
     });
@@ -213,85 +218,100 @@ pub(super) fn spawn_styled_arrow(
 #[derive(Event)]
 pub(crate) struct ChooseArrowEvent(pub Vec<Entity>);
 
-pub fn detect_arrow_click(
+pub(crate) const HOVER_COLOR: Color = Color::srgb(0.18, 0.86, 1.);
+#[derive(Component)]
+#[require(Hovered)]
+pub(crate) struct ArrowOption(pub Entity);
+#[derive(Resource, Default)]
+pub(crate) struct CanvasHover {
+    pub arrow: Option<Entity>,
+    pub shape: Option<Entity>,
+    pub blocked: bool,
+}
+
+pub(crate) fn detect_arrow_click(
     buttons: Res<ButtonInput<MouseButton>>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
     dropdown_q: Query<(&Node, &ComputedNode, &UiGlobalTransform), With<DropdownPortal>>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     camera_q: Query<(&Camera, &GlobalTransform)>,
-    arrows: Query<(Entity, &CanvasArrow)>,
-    shapes: Query<(&Transform, &CanvasShape)>,
+    options: Query<(&ArrowOption, &Hovered)>,
+    windows: Query<
+        (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
+        With<vut::docking::window::SubWindowState>,
+    >,
+    root: Query<&super::LayoutSettings>,
+    routes: Res<ArrowRoutes>,
+    mut hover: ResMut<CanvasHover>,
+    shapes: Query<(Entity, &Transform, &CanvasShape)>,
     mut commands: Commands,
 ) {
+    *hover = default();
     if modal_guard.is_any_open() {
+        hover.arrow = options
+            .iter()
+            .find(|(_, state)| state.get())
+            .map(|(item, _)| item.0);
         return;
     }
-    if *mode != CanvasToolMode::SelectAndDrag || !buttons.just_pressed(MouseButton::Left) {
+    let Ok(win) = window_q.single() else { return };
+    let Some(point) = win.physical_cursor_position() else {
         return;
-    }
-    if let Ok(win) = window_q.single() {
-        if is_cursor_over_dropdown(win, &dropdown_q) {
-            return;
-        }
+    };
+    let over_window = windows
+        .iter()
+        .any(|(node, tf, vis)| vis.get() && node.contains_point(*tf, point));
+    if over_window || is_cursor_over_dropdown(win, &dropdown_q) {
+        return;
     }
     let Some(cursor) = cursor_world(&window_q, &camera_q) else {
         return;
     };
-
-    // Shapes handle their own clicks and drags, even when an edge runs behind them.
-    if shapes.iter().any(|(tf, sh)| {
-        !sh.is_container()
-            && (cursor - tf.translation.truncate())
+    let shape = shapes
+        .iter()
+        .filter(|(_, tf, sh)| {
+            (cursor - tf.translation.truncate())
                 .abs()
                 .cmple(sh.size * 0.5)
                 .all()
-    }) {
+        })
+        .max_by(|(_, a, _), (_, b, _)| a.translation.z.total_cmp(&b.translation.z));
+    if let Some((entity, _, sh)) = shape {
+        hover.shape = Some(entity);
+        if let CanvasToolMode::ConnectArrow(active) = &*mode {
+            if let Some(&last) = active.last()
+                && let Ok((_, _, from)) = shapes.get(last)
+            {
+                let rules = super::grid::GridRules::new(
+                    root.single().copied().unwrap_or_default(),
+                    shapes.iter().map(|(_, _, s)| s),
+                );
+                hover.blocked = rules.forbidden(&from.id, &sh.id);
+            }
+            return;
+        }
+        if !sh.is_container() {
+            return;
+        }
+    }
+    // Connecting targets shapes only, including containers behind existing edges.
+    if matches!(*mode, CanvasToolMode::ConnectArrow(_)) {
         return;
     }
-    let hits = arrows_at(cursor, arrows.iter(), &shapes);
+    let hits = routes.hits(cursor);
+    hover.arrow = hits.first().copied();
+    if hover.arrow.is_some() {
+        hover.shape = None;
+    }
+    if !buttons.just_pressed(MouseButton::Left) {
+        return;
+    }
     match hits.as_slice() {
         [] => {}
         [entity] => commands.trigger(OpenArrowEditorEvent(*entity)),
         _ => commands.trigger(ChooseArrowEvent(hits)),
     }
-}
-
-fn arrows_at<'a>(
-    cursor: Vec2,
-    arrows: impl Iterator<Item = (Entity, &'a CanvasArrow)>,
-    shapes: &Query<(&Transform, &CanvasShape)>,
-) -> Vec<Entity> {
-    const HIT_RADIUS: f32 = 8.;
-    let mut hits = Vec::new();
-    for (entity, arrow) in arrows {
-        let mut nearest = f32::INFINITY;
-        let mut loop_idx = 0;
-        for pair in arrow.nodes.windows(2) {
-            let (a, b) = (pair[0].entity, pair[1].entity);
-            if a == b {
-                if let Ok((tf, sh)) = shapes.get(a) {
-                    for seg in self_loop_pts(tf, sh, loop_idx).windows(2) {
-                        nearest = nearest.min(dist_to_seg(cursor, seg[0], seg[1]));
-                    }
-                    loop_idx += 1;
-                }
-            } else {
-                loop_idx = 0;
-                if let (Ok(start), Ok(end)) = (shapes.get(a), shapes.get(b))
-                    && let Some((s, e)) = seg_ends(start, end)
-                {
-                    nearest = nearest.min(dist_to_seg(cursor, s, e));
-                }
-            }
-        }
-        // A chain can pass through the same point more than once.
-        if nearest <= HIT_RADIUS {
-            hits.push((nearest, entity));
-        }
-    }
-    hits.sort_by(|(d, a), (e, b)| d.total_cmp(e).then(a.cmp(b)));
-    hits.into_iter().map(|(_, entity)| entity).collect()
 }
 
 #[cfg(test)]
@@ -324,24 +344,62 @@ fn overlapping_chains_are_pickable_once_each() {
             .id()
     };
     let simple = arrow(vec![a.clone(), b.clone()]);
-    let folded = arrow(vec![a.clone(), b, a]);
-    world
-        .run_system_once(
-            move |arrows: Query<(Entity, &CanvasArrow)>,
-                  shapes: Query<(&Transform, &CanvasShape)>| {
-                let hits = arrows_at(Vec2::ZERO, arrows.iter(), &shapes);
-                assert_eq!(hits.len(), 2);
-                assert!(hits.contains(&simple) && hits.contains(&folded));
-                assert!(arrows_at(Vec2::new(0., 20.), arrows.iter(), &shapes).is_empty());
-                assert_eq!(
-                    arrows_at(
-                        Vec2::ZERO,
-                        arrows.iter().filter(|(e, _)| *e == simple),
-                        &shapes
-                    ),
-                    vec![simple]
-                );
-            },
-        )
-        .unwrap();
+    let folded = arrow(vec![a.clone(), b, a.clone()]);
+    let loops = arrow(vec![a.clone(), a.clone(), a]);
+    world.init_resource::<ArrowRoutes>();
+    world.run_system_once(route_arrows).unwrap();
+    let routes = world.resource::<ArrowRoutes>();
+    for (key, route) in &routes.paths {
+        let routes::Route::Straight(s, e) = route else {
+            if let routes::Route::Loop(pts) = route {
+                assert_eq!(routes.hits((pts[2] + pts[3]) * 0.5), vec![loops]);
+            }
+            continue;
+        };
+        assert_eq!(routes.hits((*s + *e) * 0.5), vec![key.0]);
+        assert_eq!(s.x > e.x, key == &(folded, 1));
+    }
+    assert_eq!(routes.paths.len(), 5);
+    assert!(routes.paths.contains_key(&(simple, 0)));
+    assert!(routes.hits(Vec2::new(0., 40.)).is_empty());
+}
+
+#[test]
+fn crossing_hits_prefer_nearest_and_list_a_chain_only_once() {
+    use routes::Route::Straight;
+    let mut world = World::new();
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let mut routes = ArrowRoutes::default();
+    let x = Vec2::X * 50.;
+    let y = Vec2::Y * 50.;
+    routes.paths.insert((a, 0), Straight(-x, x));
+    routes.paths.insert((a, 1), Straight(x, -x));
+    routes.paths.insert((b, 0), Straight(-y, y));
+    assert_eq!(routes.hits(Vec2::new(1., 6.)), vec![b, a]);
+    assert_eq!(routes.hits(Vec2::new(6., 1.)), vec![a, b]);
+    assert_eq!(routes.hits(Vec2::new(20., 1.)), vec![a]);
+}
+
+#[test]
+fn picker_hover_previews_only_the_current_row() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    world.init_resource::<ButtonInput<MouseButton>>();
+    world.init_resource::<CanvasHover>();
+    world.init_resource::<CanvasToolMode>();
+    world.init_resource::<ArrowRoutes>();
+    world.spawn(crate::windows::BlockingModal);
+    let a = world.spawn_empty().id();
+    let b = world.spawn_empty().id();
+    let first = world.spawn(ArrowOption(a)).id();
+    let second = world.spawn(ArrowOption(b)).id();
+    for expected in [Some(a), Some(b), None] {
+        world.entity_mut(first).insert(Hovered(expected == Some(a)));
+        world
+            .entity_mut(second)
+            .insert(Hovered(expected == Some(b)));
+        world.run_system_once(detect_arrow_click).unwrap();
+        assert_eq!(world.resource::<CanvasHover>().arrow, expected);
+    }
 }

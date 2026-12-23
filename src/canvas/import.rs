@@ -14,6 +14,20 @@ pub(crate) struct ParsedGraph {
     arrows: Vec<ArrowData>,
 }
 
+impl ParsedGraph {
+    pub(crate) fn grid_error(&self) -> Option<String> {
+        let rules = super::grid::GridRules::new(self.settings, self.shapes.iter());
+        self.arrows
+            .iter()
+            .flat_map(|arrow| arrow.shape_ids.windows(2))
+            .find_map(|p| {
+                rules
+                    .forbidden(&p[0], &p[1])
+                    .then(|| super::grid::conflict(&p[0], &p[1]))
+            })
+    }
+}
+
 // Do not tokenize D2 syntax inside Markdown, source code or formulas.
 fn block_string(input: &str) -> Option<(&str, &str, &str)> {
     let rest = input.trim_start_matches('|');

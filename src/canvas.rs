@@ -3,6 +3,7 @@ pub mod arrow;
 pub(crate) mod container;
 pub mod d2_layout;
 pub mod document;
+pub(crate) mod grid;
 pub mod import;
 mod layout;
 pub mod shape;
@@ -30,11 +31,14 @@ pub struct CanvasPlugin;
 
 impl Plugin for CanvasPlugin {
     fn build(&self, app: &mut App) {
+        grid::install(app);
         app.add_plugins(action::ActionPlugin)
             .add_systems(Startup, layout::restore.after(spawn_initial_canvas))
             .add_systems(Last, layout::save)
             .init_resource::<ShapeSpawnCounter>()
             .init_resource::<CanvasToolMode>()
+            .init_resource::<arrow::ArrowRoutes>()
+            .init_resource::<arrow::CanvasHover>()
             .add_systems(
                 Startup,
                 (setup_arrow_assets, setup_shape_assets, spawn_initial_canvas).chain(),
@@ -42,10 +46,9 @@ impl Plugin for CanvasPlugin {
             .add_systems(
                 Update,
                 (
-                    detect_shape_click,
-                    detect_arrow_click,
+                    (arrow::route_arrows, detect_arrow_click, detect_shape_click).chain(),
                     finish_arrow_chain_on_esc_or_right_click,
-                    update_and_draw_canvas_arrows,
+                    update_and_draw_canvas_arrows.after(detect_arrow_click),
                     draw_selected_shape_highlight,
                 ),
             );

@@ -47,6 +47,9 @@ fn init_svg_img_window(mut commands: Commands, ui_root: Res<UiRootEntity>) {
 #[derive(Component)]
 pub struct D2SvgWindow;
 
+#[derive(Component)]
+struct SvgDownloadButton;
+
 // VUT resize handles read left in logical pixels and fall back to zero for Auto.
 // Resolve the initial right inset once the workspace has its actual size.
 fn resolve_svg_window_position(
@@ -163,6 +166,7 @@ pub fn spawn_d2_svg_window(
             BackgroundColor(Color::srgba(0.11, 0.13, 0.17, 0.88)),
             BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.22)),
             ZIndex(25),
+            SvgDownloadButton,
             Pickable::default(),
         ))
         .with_children(|btn| {
@@ -265,30 +269,17 @@ pub fn rebuild_d2_svg_stage(
     original: &str,
     preview: &str,
     overlay: String,
-) {
+) -> Result<(), String> {
     let svg_str = if preview.is_empty() {
         original
     } else {
         preview
     };
-    let doc = match roxmltree::Document::parse(svg_str) {
-        Ok(doc) => doc,
-        Err(err) => {
-            warn!("Invalid D2 SVG: {err}");
-            return;
-        }
-    };
+    let doc = roxmltree::Document::parse(svg_str).map_err(|e| format!("Invalid SVG: {e}"))?;
     let diagram = diagram_svg(&doc);
     let smil_svg = d2_dash_svg_to_smil(diagram);
-
-    info!("=== SMIL SVG ===\n{smil_svg}");
-    let vector = match AnimatedVector::from_svg_str(&smil_svg) {
-        Ok(v) => v,
-        Err(e) => {
-            warn!("D2 SVG parse failed: {e:?}");
-            return;
-        }
-    };
+    let vector = AnimatedVector::from_svg_str(&smil_svg)
+        .map_err(|e| format!("SVG preview failed: {e:?}"))?;
     let (vb_x, vb_y, vb_w, vb_h) = inner_viewbox(diagram);
     let texts = extract_svg_texts(&doc);
     let mut imgs = svg_img::extract_svg_images(svg_str);
@@ -401,6 +392,7 @@ pub fn rebuild_d2_svg_stage(
             scale,
         );
     });
+    Ok(())
 }
 
 fn on_toggle_d2_svg_window(

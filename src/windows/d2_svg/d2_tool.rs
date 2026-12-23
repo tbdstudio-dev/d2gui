@@ -20,6 +20,9 @@ mod d2_bridge {
         #[wasm_bindgen(js_name = getD2RenderVersion)]
         pub fn get_d2_render_version() -> u32;
 
+        #[wasm_bindgen(js_name = readD2Error)]
+        pub fn read_error() -> String;
+
         #[wasm_bindgen(js_name = readLatestD2Svg)]
         pub fn read_latest_d2_svg() -> String;
         #[wasm_bindgen(js_name = readD2Preview)]
@@ -51,7 +54,11 @@ fn poll_d2_svg_result(
     mut commands: Commands,
     mut slot_q: Query<(Entity, &mut D2SvgViewportSlot, &Node)>,
     children_q: Query<&Children>,
-    icon_channel: Res<IconFetchChannel>, // <-- 1. 加上這個參數
+    icon_channel: Res<IconFetchChannel>,
+    #[cfg(target_arch = "wasm32")] mut download: Query<
+        &mut Visibility,
+        With<super::SvgDownloadButton>,
+    >,
 ) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -65,22 +72,54 @@ fn poll_d2_svg_result(
         }
         *last_version = current_ver;
 
-        let new_svg = d2_bridge::read_latest_d2_svg();
-        if new_svg.is_empty() {
-            return;
+        let error = d2_bridge::read_error();
+        let result = if error.is_empty() {
+            rebuild_d2_svg_stage(
+                &mut commands,
+                stage_entity,
+                &mut slot,
+                slot_node,
+                &children_q,
+                &icon_channel,
+                &d2_bridge::read_latest_d2_svg(),
+                &d2_bridge::read_preview(),
+                d2_bridge::read_overlay(),
+            )
+        } else {
+            Err(error)
+        };
+        for mut visibility in &mut download {
+            *visibility = if result.is_ok() {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
         }
-
-        rebuild_d2_svg_stage(
-            &mut commands,
-            stage_entity,
-            &mut slot,
-            slot_node,
-            &children_q,
-            &icon_channel, // <-- 2. 傳入第 6 個參數
-            &new_svg,
-            &d2_bridge::read_preview(),
-            d2_bridge::read_overlay(),
-        );
+        if let Err(error) = result {
+            slot.latest_svg.clear();
+            commands
+                .entity(stage_entity)
+                .despawn_children()
+                .with_children(|stage| {
+                    stage.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(16.),
+                            right: Val::Px(16.),
+                            top: Val::Px(16.),
+                            ..default()
+                        },
+                        Text::new(preview_error(&error)),
+                        TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter),
+                        TextFont {
+                            font_size: bevy::text::FontSize::Px(15.),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.62, 0.13, 0.10)),
+                        Pickable::IGNORE,
+                    ));
+                });
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -92,4 +131,22 @@ fn poll_d2_svg_result(
             &icon_channel,
         );
     }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn preview_error(error: &str) -> String {
+    let hint = if error.contains("edge from grid") && error.contains("cannot enter itself") {
+        "Grid cells cannot connect directly to their own children. Switch to Hierarchical or wrap the parent in another container.\n\n"
+    } else {
+        ""
+    };
+    format!("D2 preview unavailable\n\n{hint}{error}")
+}
+
+#[test]
+fn grid_error_keeps_source_locations() {
+    let error = "index:8:26: edge from grid cell a cannot enter itself";
+    let message = preview_error(error);
+    assert!(message.contains("Hierarchical") && message.contains(error));
+    assert!(!preview_error("index:1:2: syntax error").contains("Hierarchical"));
 }

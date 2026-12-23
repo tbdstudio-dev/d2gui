@@ -160,6 +160,20 @@
     }
 
     let preview = null;
+    let renderError = "";
+    window.readD2Error = () => renderError;
+
+    function describeD2Error(err) {
+      const message = String(err?.message || err);
+      try {
+        const errors = JSON.parse(message);
+        if (Array.isArray(errors)) {
+          const details = errors.map(e => e.errmsg).filter(Boolean);
+          if (details.length) return details.join("\n");
+        }
+      } catch { /* Plain text errors already contain the message. */ }
+      return message || "D2 rendering failed";
+    }
     let generation = 0;
     let _d2DebounceTimer = null;
     window.requestRenderD2 = function (code) {
@@ -168,17 +182,22 @@
       _d2DebounceTimer = setTimeout(async () => {
         try {
           const svg = await window.renderD2Svg(code);
-          if (typeof svg === "string" && svg.length > 0) {
-            const layers = await blockPreview(svg).catch(err => {
-              console.warn("D2 block preview failed", err);
-              return null;
-            });
-            if (request !== generation) return;
-            preview = layers;
-            window._latestD2Svg = svg;
-            window._d2RenderVersion += 1;
-          }
+          if (typeof svg !== "string" || !svg.includes("<svg")) throw new Error("D2 returned no SVG");
+          const layers = await blockPreview(svg).catch(err => {
+            console.warn("D2 block preview failed", err);
+            return null;
+          });
+          if (request !== generation) return;
+          preview = layers;
+          renderError = "";
+          window._latestD2Svg = svg;
+          window._d2RenderVersion += 1;
         } catch (err) {
+          if (request !== generation) return;
+          preview = null;
+          renderError = describeD2Error(err);
+          window._latestD2Svg = "";
+          window._d2RenderVersion += 1;
           console.warn("D2 compile/render error:", err);
         }
       }, 250);

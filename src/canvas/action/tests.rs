@@ -631,3 +631,63 @@ fn scoped_layout_import_history_and_defaults() {
     Redo.apply(&mut w);
     assert!(!w.resource::<D2SourceState>().code.contains("direction:"));
 }
+
+#[test]
+fn grid_rejects_either_direction_and_whole_chains_before_history() {
+    let mut w = setup();
+    Import(import::parse("layout: grid; a: {b: {c}; d}; x: X").unwrap()).apply(&mut w);
+    let code = w.resource::<D2SourceState>().code.clone();
+    for ids in [vec!["a", "b"], vec!["c", "a"], vec!["x", "b", "a", "x"]] {
+        let nodes = ids
+            .into_iter()
+            .map(|id| ArrowNode {
+                entity: shape(&mut w, id).0,
+                shape_id: id.into(),
+            })
+            .collect();
+        Connect(nodes).apply(&mut w);
+        assert_eq!(w.resource::<D2SourceState>().code, code);
+        assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
+    }
+    Undo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 0);
+}
+
+#[test]
+fn grid_validation_matches_nested_scopes() {
+    for edge in ["a.b -> a.b.c", "a.b -> a.d", "a -> a", "a.b.c -> x"] {
+        let graph = import::parse(&format!("layout: grid; a: {{b: {{c}}; d}}; x; {edge}")).unwrap();
+        assert!(graph.grid_error().is_none(), "{edge}");
+    }
+    for edge in ["a -> a.b", "a.b.c -> a", "a.b -> a.b.c"] {
+        let graph = import::parse(&format!("a: {{layout: grid; b: {{c}}; d}}; {edge}")).unwrap();
+        assert!(graph.grid_error().is_some(), "{edge}");
+    }
+}
+
+#[test]
+fn grid_switch_and_reparent_preserve_the_previous_document_on_conflict() {
+    let mut w = setup();
+    let grid = LayoutSettings {
+        layout: Some(D2Layout::Grid),
+        ..default()
+    };
+    Import(import::parse("a: {b}; a.b -> a").unwrap()).apply(&mut w);
+    let before = CanvasDocument::capture(&mut w);
+    Layout(grid).apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), before);
+    let a = shape(&mut w, "a").0;
+    let mut next = w.get::<CanvasShape>(a).unwrap().clone();
+    let shape::ShapeKind::Basic(b) = &mut next.kind else {
+        panic!()
+    };
+    b.layout = grid;
+    PreviewShape(a, next).apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), before);
+    assert!(!w.resource::<History>().is_previewing());
+    Import(import::parse("layout: grid; a -> b").unwrap()).apply(&mut w);
+    let before = CanvasDocument::capture(&mut w);
+    SetParent(shape(&mut w, "b").0, Some("a".into())).apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), before);
+    assert!(!w.resource::<History>().is_previewing());
+}

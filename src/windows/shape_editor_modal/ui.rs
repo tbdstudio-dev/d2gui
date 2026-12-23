@@ -245,7 +245,14 @@ fn parent_dropdown(
                         key.clone(),
                     ));
                     let caption = caption.clone();
+                    let expected = key.clone();
                     cmds.queue(move |world: &mut World| {
+                        if world
+                            .get::<CanvasShape>(entity)
+                            .is_none_or(|shape| shape.parent_id != expected)
+                        {
+                            return;
+                        }
                         if let Ok(mut text) = world
                             .query_filtered::<&mut Text, With<ParentLabel>>()
                             .single_mut(world)

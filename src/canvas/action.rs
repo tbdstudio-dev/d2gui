@@ -147,6 +147,10 @@ impl CanvasAction {
         {
             return;
         }
+        if let Some(message) = grid::rejection(world, &self) {
+            world.insert_resource(grid::GridWarning(message, 4.));
+            return;
+        }
         match self {
             Undo | Redo => travel(world, h, matches!(self, Redo)),
             Move { id, from, to } => {

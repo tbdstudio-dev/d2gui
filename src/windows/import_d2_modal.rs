@@ -93,6 +93,13 @@ fn on_confirm_import(
         return;
     };
 
+    if let Some(error) = graph.grid_error() {
+        if let Ok((mut node, mut txt)) = err_q.single_mut() {
+            node.display = Display::Flex;
+            txt.0 = error;
+        }
+        return;
+    }
     // 驗證通過，執行匯入
     commands.queue(CanvasAction::Import(graph));
     if let Ok(ent) = modal_q.single() {

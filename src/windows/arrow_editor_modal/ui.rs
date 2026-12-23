@@ -363,17 +363,22 @@ pub(super) fn choose_arrow(
     event: On<crate::canvas::arrow::ChooseArrowEvent>,
     mut commands: Commands,
     root: Res<UiRootEntity>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     arrows: Query<&CanvasArrow>,
     shapes: Query<&CanvasShape>,
 ) {
     let env = VutEnvironment::default();
+    let on_left = windows
+        .single()
+        .is_ok_and(|w| w.cursor_position().is_some_and(|p| p.x > w.width() * 0.5));
     let mut panel = commands.spawn((
         crate::windows::BlockingModal,
         ChildOf(root.0),
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(64.),
-            left: Val::Percent(50.),
+            left: if on_left { Val::Px(16.) } else { Val::Auto },
+            right: if on_left { Val::Auto } else { Val::Px(16.) },
             width: Val::Px(420.),
             max_width: Val::Percent(94.),
             max_height: Val::Percent(75.),
@@ -383,7 +388,6 @@ pub(super) fn choose_arrow(
             row_gap: Val::Px(10.),
             ..default()
         },
-        UiTransform::from_translation(Val2::percent(-50., 0.)),
         ThemedStyle::glass(3),
         GlassSurface::frosted(3),
         ZIndex(300),
@@ -423,12 +427,15 @@ pub(super) fn choose_arrow(
                     text.push_str("  ·  ");
                     text.push_str(label);
                 }
-                UiButton::outline(text)
+                let button = UiButton::outline(text)
                     .on_click(move |cmds| {
                         safe_despawn(cmds, id);
                         cmds.trigger(OpenArrowEditorEvent(entity));
                     })
                     .spawn(list, &env);
+                list.commands()
+                    .entity(button)
+                    .insert(crate::canvas::arrow::ArrowOption(entity));
             }
         });
         UiButton::ghost("Cancel")
