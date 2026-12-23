@@ -423,27 +423,35 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
 
         if let Some(dasharray) = style_val(style, "stroke-dasharray") {
             let clean_dash = dasharray.replace(',', " ");
-            let from: f32 = style_val(style, "stroke-dashoffset")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(-14.0);
-            let dur = style_val(style, "animation")
-                .and_then(|a| a.split_whitespace().find(|tok| tok.ends_with('s')))
-                .unwrap_or("1s");
-
-            if is_self_closing {
-                paths_done.push_str(&format!(
-                    r#"{tag_fixed} stroke-dasharray="{clean_dash}" stroke-dashoffset="0"><animate attributeName="stroke-dashoffset" from="0" to="{from}" dur="{dur}" repeatCount="indefinite" /></path>"#
-                ));
-            } else {
-                paths_done.push_str(&format!(
-                    r#"{tag_fixed} stroke-dasharray="{clean_dash}" stroke-dashoffset="0"><animate attributeName="stroke-dashoffset" from="0" to="{from}" dur="{dur}" repeatCount="indefinite" />"#
-                ));
+            if attr_str(raw_tag, "stroke-dasharray").is_none() {
+                tag_fixed.push_str(&format!(r#" stroke-dasharray="{clean_dash}""#));
             }
-        } else if is_self_closing {
-            paths_done.push_str(&format!("{tag_fixed}/>"));
-        } else {
-            paths_done.push_str(&format!("{tag_fixed}>"));
+            // D2 also uses dashed paths for static 3D borders and ordinary edges.
+            if let Some(animation) = style_val(style, "animation")
+                && animation
+                    .split_whitespace()
+                    .any(|token| token == "dashdraw")
+                && let Some(dur) = animation
+                    .split_whitespace()
+                    .find(|token| token.ends_with('s'))
+                && let Some(offset) =
+                    style_val(style, "stroke-dashoffset").and_then(|v| v.parse::<f32>().ok())
+            {
+                if attr_str(raw_tag, "stroke-dashoffset").is_none() {
+                    tag_fixed.push_str(r#" stroke-dashoffset="0""#);
+                }
+                paths_done.push_str(&format!(
+                    r#"{tag_fixed}><animate attributeName="stroke-dashoffset" from="0" to="{offset}" dur="{dur}" repeatCount="indefinite" />"#
+                ));
+                if is_self_closing {
+                    paths_done.push_str("</path>");
+                }
+                cur = &after[gt + 1..];
+                continue;
+            }
         }
+        paths_done.push_str(&tag_fixed);
+        paths_done.push_str(if is_self_closing { "/>" } else { ">" });
         cur = &after[gt + 1..];
     }
     paths_done.push_str(cur);
@@ -586,4 +594,31 @@ fn markdown_viewport_and_multiline_labels_keep_their_coordinates() {
     );
     assert_eq!((texts[1].y, texts[2].y), (60., 78.));
     assert_eq!(texts[2].content, "B");
+}
+
+#[test]
+fn only_explicit_d2_dashdraw_paths_animate() {
+    let vector = d2_dash_svg_to_smil(
+        r##"<svg viewBox="0 0 300 300">
+        <path d="M0,0 L15,-15 L54,-15 L54,29 L39,44 L0,44 L0,0 L39,0 L39,44 M39,0 L54,-15" stroke="#0D32B2" fill="none" class=" stroke-B2" style="stroke-width:1.5;stroke-dasharray:7.5,7.450394;"/>
+        <path d="M 19 189 L 19 285" stroke="#0D32B2" class="connection stroke-B2" style="stroke-width:1.5;stroke-dasharray:6,5.960315;"></path>
+        <path d="M 19 45 L 19 141" stroke="#0D32B2" class="connection animated-connection stroke-B1" style="stroke-width:1.5;stroke-dasharray:7.5,7.450394;stroke-dashoffset:-149.50394;animation: dashdraw 3.725197s linear infinite;"/>
+    </svg>"##,
+    );
+    let doc = roxmltree::Document::parse(&vector).unwrap();
+    let paths: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("path"))
+        .collect();
+    assert_eq!(paths.len(), 3);
+    assert_eq!(paths[0].attribute("stroke-dasharray"), Some("7.5 7.450394"));
+    assert_eq!(paths[1].attribute("stroke-dasharray"), Some("6 5.960315"));
+    let animations: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("animate"))
+        .collect();
+    assert_eq!(animations.len(), 1);
+    assert_eq!(animations[0].parent(), Some(paths[2]));
+    assert_eq!(animations[0].attribute("dur"), Some("3.725197s"));
+    assert_eq!(animations[0].attribute("to"), Some("-149.50394"));
 }
