@@ -42,7 +42,10 @@ pub struct ConnectToolBtn;
 struct DeleteToolBtn;
 
 #[derive(Component)]
-struct DeleteCursor;
+enum ToolCursor {
+    Connect,
+    Delete,
+}
 
 #[derive(Event)]
 pub struct ToggleToolbarWindow;
@@ -58,7 +61,7 @@ impl Plugin for ToolbarPlugin {
                 (
                     update_global_tooltip,
                     sync_tool_visuals,
-                    move_delete_cursor.after(crate::canvas::arrow::detect_arrow_click),
+                    move_tool_cursor.after(crate::canvas::arrow::detect_arrow_click),
                     sync_settings,
                     layout::sync_controls,
                 ),
@@ -79,25 +82,38 @@ fn init_toolbar_window(mut commands: Commands, ui_root: Res<UiRootEntity>) {
 
     commands.entity(drag_boundary).with_children(|root| {
         spawn_toolbar_window(root, &env, drag_boundary);
-        root.spawn((
-            DeleteCursor,
-            Pickable::IGNORE,
-            Visibility::Hidden,
-            GlobalZIndex(600),
-            BackgroundColor(Color::srgb(0.78, 0.10, 0.15)),
-            Node {
-                position_type: PositionType::Absolute,
-                padding: UiRect::all(Val::Px(4.)),
-                border_radius: BorderRadius::all(Val::Px(6.)),
-                ..default()
-            },
-        ))
-        .with_children(|badge| {
-            let icon = SvgIcon::new(icon!("trash-2"), 16.)
-                .color(Color::WHITE)
-                .spawn(badge, &env);
-            badge.commands().entity(icon).insert(Pickable::IGNORE);
-        });
+        for (cursor, svg, color) in [
+            (
+                ToolCursor::Connect,
+                icon!("workflow"),
+                Color::srgb(0.12, 0.40, 0.83),
+            ),
+            (
+                ToolCursor::Delete,
+                icon!("trash-2"),
+                Color::srgb(0.78, 0.10, 0.15),
+            ),
+        ] {
+            root.spawn((
+                cursor,
+                Pickable::IGNORE,
+                Visibility::Hidden,
+                GlobalZIndex(600),
+                BackgroundColor(color),
+                Node {
+                    position_type: PositionType::Absolute,
+                    padding: UiRect::all(Val::Px(4.)),
+                    border_radius: BorderRadius::all(Val::Px(6.)),
+                    ..default()
+                },
+            ))
+            .with_children(|badge| {
+                let icon = SvgIcon::new(svg, 16.)
+                    .color(Color::WHITE)
+                    .spawn(badge, &env);
+                badge.commands().entity(icon).insert(Pickable::IGNORE);
+            });
+        }
     });
 }
 
@@ -268,25 +284,29 @@ fn on_tool_click(
     };
 }
 
-fn move_delete_cursor(
+fn move_tool_cursor(
     mode: Res<CanvasToolMode>,
     hover: Res<crate::canvas::arrow::CanvasHover>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut cursor: Query<(&mut Node, &mut Visibility), With<DeleteCursor>>,
+    mut cursors: Query<(&ToolCursor, &mut Node, &mut Visibility)>,
 ) {
-    let Ok((mut node, mut visibility)) = cursor.single_mut() else {
-        return;
-    };
     let position = windows.single().ok().and_then(Window::cursor_position);
-    if *mode == CanvasToolMode::Delete
-        && hover.on_canvas
-        && let Some(pos) = position
-    {
-        node.left = Val::Px(pos.x + 12.);
-        node.top = Val::Px(pos.y + 12.);
-        visibility.set_if_neq(Visibility::Visible);
-    } else {
-        visibility.set_if_neq(Visibility::Hidden);
+    for (cursor, mut node, mut visibility) in &mut cursors {
+        let active = matches!(
+            (cursor, &*mode),
+            (ToolCursor::Connect, CanvasToolMode::ConnectArrow(_))
+                | (ToolCursor::Delete, CanvasToolMode::Delete)
+        );
+        if active
+            && hover.on_canvas
+            && let Some(pos) = position
+        {
+            node.left = Val::Px(pos.x + 12.);
+            node.top = Val::Px(pos.y + 12.);
+            visibility.set_if_neq(Visibility::Visible);
+        } else {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
     }
 }
 
@@ -519,5 +539,40 @@ fn toolbar_has_uniform_svg_buttons() {
         };
         let doc = roxmltree::Document::parse(svg).unwrap();
         assert_eq!(doc.root_element().attribute("viewBox"), Some("0 0 24 24"));
+    }
+}
+
+#[test]
+fn cursor_badges_follow_tool_and_canvas_hover() {
+    use crate::canvas::arrow::CanvasHover;
+    use bevy::ecs::system::RunSystemOnce;
+    let mut world = World::new();
+    let mut window = Window::default();
+    window.set_cursor_position(Some(Vec2::new(120., 90.)));
+    world.spawn((window, bevy::window::PrimaryWindow));
+    let connect = world
+        .spawn((ToolCursor::Connect, Node::default(), Visibility::Hidden))
+        .id();
+    let delete = world
+        .spawn((ToolCursor::Delete, Node::default(), Visibility::Hidden))
+        .id();
+    for (mode, on_canvas, expected) in [
+        (CanvasToolMode::ConnectArrow(vec![]), true, Some(connect)),
+        (CanvasToolMode::ConnectArrow(vec![connect]), false, None),
+        (CanvasToolMode::Delete, true, Some(delete)),
+        (CanvasToolMode::SelectAndDrag, true, None),
+    ] {
+        world.insert_resource(mode);
+        world.insert_resource(CanvasHover {
+            on_canvas,
+            ..default()
+        });
+        world.run_system_once(move_tool_cursor).unwrap();
+        for entity in [connect, delete] {
+            assert_eq!(
+                world.get::<Visibility>(entity) == Some(&Visibility::Visible),
+                expected == Some(entity)
+            );
+        }
     }
 }
