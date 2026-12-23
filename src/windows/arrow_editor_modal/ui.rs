@@ -10,17 +10,16 @@ use vut::{
 use vut_core::TextRole;
 
 use super::{
-    ArrowChainPreviewText, ArrowDirectionDropdownLabel, ArrowEditorField, ArrowEditorScrollBody,
-    ArrowEditorWindow, CancelArrowEditorEvent, DeleteArrowEditorEvent, SaveArrowEditorEvent,
-    format_chain_preview,
+    ArrowChainPreviewText, ArrowEditorField, ArrowEditorScrollBody, ArrowEditorWindow,
+    CancelArrowEditorEvent, DeleteArrowEditorEvent, SaveArrowEditorEvent, format_chain_preview,
 };
 use crate::canvas::arrow::ArrowDirection;
 use crate::canvas::{CanvasArrow, CanvasShape, OpenArrowEditorEvent};
 use crate::ime_input::spawn_ime_input;
 use crate::ui::UiRootEntity;
-use crate::ui::dropdown::{spawn_dropdown, spawn_dropdown_option};
 use crate::windows::safe_despawn;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
+use bevy::picking::hover::Hovered;
 
 pub(super) fn on_open_arrow_editor(
     trigger: On<OpenArrowEditorEvent>,
@@ -140,6 +139,116 @@ fn spawn_editor_header(win: &mut ChildSpawnerCommands, env: &VutEnvironment) {
     });
 }
 
+#[derive(Component)]
+#[require(Hovered)]
+pub(super) struct DirectionButton(ArrowDirection);
+
+fn direction_buttons(body: &mut ChildSpawnerCommands, env: &VutEnvironment) {
+    body.spawn(Node {
+        column_gap: px(6),
+        flex_shrink: 0.,
+        ..default()
+    })
+    .with_children(|row| {
+        for direction in ArrowDirection::ALL {
+            row.spawn((
+                DirectionButton(direction),
+                Node {
+                    flex_grow: 1.,
+                    flex_basis: px(0),
+                    height: px(38),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(8)),
+                    ..default()
+                },
+                BackgroundColor::default(),
+                BorderColor::default(),
+                Pickable::default(),
+            ))
+            .with_children(|button| {
+                let icon = vut::SvgIcon::new(direction_svg(direction), 26.)
+                    .color(Color::WHITE)
+                    .label(format!("{direction:?}"))
+                    .spawn(button, env);
+                button.commands().entity(icon).insert(Pickable::IGNORE);
+            })
+            .observe(select_direction);
+        }
+    });
+}
+
+fn direction_svg(direction: ArrowDirection) -> String {
+    let mut path = String::from("M3 12H21");
+    if direction.has_start_head() {
+        path.push_str(" M9 6L3 12L9 18");
+    }
+    if direction.has_end_head() {
+        path.push_str(" M15 6L21 12L15 18");
+    }
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+    )
+}
+
+fn select_direction(
+    click: On<PointerClick>,
+    buttons: Query<&DirectionButton>,
+    editor: Single<&ArrowEditorWindow>,
+    arrows: Query<&CanvasArrow>,
+    mut preview: Single<&mut Text, With<ArrowChainPreviewText>>,
+    mut commands: Commands,
+) {
+    if click.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(button) = buttons.get(click.entity) else {
+        return;
+    };
+    let Ok(mut arrow) = arrows.get(editor.arrow_entity).cloned() else {
+        return;
+    };
+    if arrow.direction == button.0 {
+        return;
+    }
+    arrow.direction = button.0;
+    preview.0 = format_chain_preview(&arrow);
+    commands.queue(crate::canvas::action::CanvasAction::PreviewArrow(
+        editor.arrow_entity,
+        arrow,
+    ));
+}
+
+pub(super) fn style_directions(
+    editor: Single<&ArrowEditorWindow>,
+    arrows: Query<&CanvasArrow>,
+    mut buttons: Query<(
+        &DirectionButton,
+        &Hovered,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
+) {
+    let Ok(arrow) = arrows.get(editor.arrow_entity) else {
+        return;
+    };
+    for (button, hover, mut bg, mut border) in &mut buttons {
+        let (fill, outline) = if arrow.direction == button.0 {
+            (Color::srgb(0.19, 0.36, 0.61), Color::srgb(0.48, 0.76, 1.))
+        } else if hover.get() {
+            (Color::srgb(0.22, 0.25, 0.31), Color::srgba(1., 1., 1., 0.4))
+        } else {
+            (
+                Color::srgb(0.16, 0.18, 0.22),
+                Color::srgba(1., 1., 1., 0.16),
+            )
+        };
+        bg.set_if_neq(BackgroundColor(fill));
+        border.set_if_neq(BorderColor::all(outline));
+    }
+}
+
 fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow: &CanvasArrow) {
     let chain_text = format_chain_preview(arrow);
     let initial_label = arrow
@@ -193,57 +302,8 @@ fn spawn_editor_body(win: &mut ChildSpawnerCommands, env: &VutEnvironment, arrow
             let lbl = spawn_ime_input(body, initial_label);
             body.commands().entity(lbl).insert(ArrowEditorField::Label);
 
-            // 3. 線段分類 Dropdown (--, ->, <-, <->)
             BodyText::muted("Direction").spawn(body, env);
-            spawn_dropdown(
-                body,
-                env,
-                arrow.direction.as_d2_str(),
-                360.0,
-                360.0,
-                None,
-                ArrowDirectionDropdownLabel,
-                move |menu| {
-                    for dir in ArrowDirection::ALL {
-                        let dir_str = dir.as_d2_str();
-                        spawn_dropdown_option(menu, dir_str, move |cmds| {
-                            cmds.queue(move |world: &mut World| {
-                                let target = world
-                                    .query::<&ArrowEditorWindow>()
-                                    .iter(world)
-                                    .next()
-                                    .map(|w| w.arrow_entity);
-                                let mut next_preview = None;
-                                if let Some(ent) = target {
-                                    if let Some(mut ar) = world.get::<CanvasArrow>(ent).cloned() {
-                                        ar.direction = dir;
-                                        next_preview = Some(format_chain_preview(&ar));
-                                        crate::canvas::action::CanvasAction::PreviewArrow(ent, ar)
-                                            .apply(world);
-                                    }
-                                }
-                                if let Some(mut txt) = world
-                                    .query_filtered::<&mut Text, With<ArrowDirectionDropdownLabel>>(
-                                    )
-                                    .iter_mut(world)
-                                    .next()
-                                {
-                                    txt.0 = dir_str.to_string();
-                                }
-                                if let Some(preview) = next_preview {
-                                    if let Some(mut ptxt) = world
-                                        .query_filtered::<&mut Text, With<ArrowChainPreviewText>>()
-                                        .iter_mut(world)
-                                        .next()
-                                    {
-                                        ptxt.0 = preview;
-                                    }
-                                }
-                            });
-                        });
-                    }
-                },
-            );
+            direction_buttons(body, env);
 
             // 4. 線段粗細 (vut::Slider)
             let sw = Slider::new("Stroke Width (0 = Default)")
@@ -390,7 +450,7 @@ pub(super) fn choose_arrow(
                         node_caption(&node.shape_id, label)
                     })
                     .collect::<Vec<_>>()
-                    .join(&format!("  {}  ", arrow.direction.as_d2_str()));
+                    .join(&format!("  {}  ", super::direction_symbol(arrow.direction)));
                 let mut text = format!("{}. {}", index + 1, chain);
                 if let Some(label) = arrow.label.as_deref().filter(|s| !s.is_empty()) {
                     text.push_str("  ·  ");
@@ -445,5 +505,75 @@ fn connection_picker_shows_distinct_shape_labels() {
     assert_eq!(node_caption("x7q", Some(" API ")), "x7q (API)");
     for label in [None, Some(" "), Some("x7q")] {
         assert_eq!(node_caption("x7q", label), "x7q");
+    }
+}
+
+#[test]
+fn direction_controls_preview_and_serialize_each_choice() {
+    use crate::windows::d2_source_code::D2SourceState;
+    use bevy::picking::{
+        backend::HitData,
+        events::Pointer,
+        pointer::{Location, PointerId},
+    };
+    let mut w = World::new();
+    w.init_resource::<crate::canvas::action::History>();
+    w.init_resource::<D2SourceState>();
+    let arrow_entity = w
+        .spawn(CanvasArrow {
+            direction: ArrowDirection::Forward,
+            label: None,
+            style: default(),
+            nodes: ["a", "b"]
+                .map(|id| crate::canvas::ArrowNode {
+                    entity: Entity::PLACEHOLDER,
+                    shape_id: id.into(),
+                })
+                .to_vec(),
+        })
+        .id();
+    let root = w.spawn(ArrowEditorWindow { arrow_entity }).id();
+    let preview = w.spawn((ArrowChainPreviewText, Text::default())).id();
+    w.commands()
+        .entity(root)
+        .with_children(|p| direction_buttons(p, &VutEnvironment::default()));
+    w.flush();
+    let controls = w
+        .query::<(Entity, &DirectionButton, &Children)>()
+        .iter(&w)
+        .map(|(e, d, c)| (e, d.0, c[0]))
+        .collect::<Vec<_>>();
+    assert_eq!(controls.len(), 4);
+    for (entity, direction, icon) in controls {
+        let vut::SvgSource::Markup { svg, .. } = &w.get::<vut::SvgSurface>(icon).unwrap().source
+        else {
+            panic!("expected inline SVG")
+        };
+        assert!(svg.contains("M9 6") == direction.has_start_head());
+        assert!(svg.contains("M15 6") == direction.has_end_head());
+        let location = Location {
+            target: bevy::camera::NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        w.trigger(PointerClick {
+            entity,
+            pointer: Pointer::new(PointerId::Mouse, location),
+            button: PointerButton::Primary,
+            count: 1,
+            hit: HitData::new(Entity::PLACEHOLDER, 0., None, None),
+            duration: default(),
+        });
+        w.flush();
+        assert_eq!(
+            w.get::<Text>(preview).unwrap().0,
+            format!("a  {}  b", super::direction_symbol(direction))
+        );
+        assert_eq!(
+            w.get::<CanvasArrow>(arrow_entity).unwrap().to_string(),
+            format!("a {} b", direction.as_d2_str())
+        );
     }
 }

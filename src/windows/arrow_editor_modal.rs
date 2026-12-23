@@ -29,9 +29,6 @@ pub(super) enum ArrowEditorField {
 }
 
 #[derive(Component)]
-pub(super) struct ArrowDirectionDropdownLabel;
-
-#[derive(Component)]
 pub(super) struct ArrowChainPreviewText;
 
 #[derive(Component)]
@@ -58,14 +55,28 @@ impl Plugin for ArrowEditorPlugin {
             .add_systems(PreUpdate, block_enter_when_arrow_editor_open)
             .add_systems(
                 Update,
-                (scroll_arrow_editor_body, sync_editor_to_canvas_arrow),
+                (
+                    scroll_arrow_editor_body,
+                    sync_editor_to_canvas_arrow,
+                    ui::style_directions,
+                ),
             )
             .add_systems(PostUpdate, enforce_single_line_arrow_label);
     }
 }
 
+fn direction_symbol(direction: crate::canvas::arrow::ArrowDirection) -> &'static str {
+    use crate::canvas::arrow::ArrowDirection::*;
+    match direction {
+        Line => "—",
+        Forward => "→",
+        Backward => "←",
+        Bidirectional => "↔",
+    }
+}
+
 pub(super) fn format_chain_preview(arrow: &CanvasArrow) -> String {
-    let sep = format!("  {}  ", arrow.direction.as_d2_str());
+    let sep = format!("  {}  ", direction_symbol(arrow.direction));
     arrow
         .nodes
         .iter()
