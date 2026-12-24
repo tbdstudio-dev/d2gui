@@ -290,7 +290,7 @@ fn footer(body: &mut ChildSpawnerCommands) {
             if studio {
                 #[cfg(target_arch = "wasm32")]
                 part.observe(|click: On<PointerClick>| {
-                    open_link(click, "https://github.com/tbdstudio-dev/d2gui")
+                    super::open_link(click, "https://github.com/tbdstudio-dev/d2gui")
                 });
             } else {
                 part.insert(Pickable::IGNORE);
@@ -457,19 +457,9 @@ fn link(parent: &mut ChildSpawnerCommands, label: &str, url: &'static str) {
             ..default()
         },))
         .with_children(|row| line(row, &format!("{label} ↗"), 14., BLUE))
-        .observe(move |click: On<PointerClick>| open_link(click, url));
+        .observe(move |click: On<PointerClick>| super::open_link(click, url));
     #[cfg(not(target_arch = "wasm32"))]
     line(parent, &format!("{label}  {url}"), 14., BLUE);
-}
-
-#[cfg(target_arch = "wasm32")]
-fn open_link(mut click: On<PointerClick>, url: &str) {
-    click.propagate(false);
-    if click.button == PointerButton::Primary
-        && let Some(window) = web_sys::window()
-    {
-        let _ = window.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
-    }
 }
 
 fn scroll_about(

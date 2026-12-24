@@ -218,6 +218,7 @@ fn spawn_modal_body(card: &mut ChildSpawnerCommands, env: &VutEnvironment, curre
         BodyText::muted("Icon URL (Required for image)").spawn(sec, env);
         let icon_ent = spawn_ime_input(sec, String::new());
         sec.commands().entity(icon_ent).insert(AddShapeIconInput);
+        crate::windows::spawn_icon_hint(sec);
     });
     // 錯誤訊息提示
     card.spawn((

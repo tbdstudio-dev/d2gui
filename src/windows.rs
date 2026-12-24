@@ -23,6 +23,34 @@ use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::EntityWorldMut;
 use bevy::prelude::*;
 
+fn spawn_icon_hint(parent: &mut ChildSpawnerCommands) {
+    const URL: &str = "https://icons.d2lang.com/";
+    let hint = (
+        Text::new(format!("Browse SVG icons at {URL}")),
+        TextFont {
+            font_size: bevy::text::FontSize::Px(14.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.48, 0.76, 1.0)),
+    );
+    #[cfg(target_arch = "wasm32")]
+    parent
+        .spawn(hint)
+        .observe(|click: On<PointerClick>| open_link(click, URL));
+    #[cfg(not(target_arch = "wasm32"))]
+    parent.spawn(hint);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_link(mut click: On<PointerClick>, url: &str) {
+    click.propagate(false);
+    if click.button == PointerButton::Primary
+        && let Some(window) = web_sys::window()
+    {
+        let _ = window.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
+    }
+}
+
 /// 掛載在任何「開啟時應該鎖定畫布互動」的彈出視窗根節點上
 #[derive(Component, Default, Clone, Copy)]
 pub struct BlockingModal;

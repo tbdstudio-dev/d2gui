@@ -114,6 +114,7 @@ pub(super) fn spawn(
             BodyText::muted("Icon URL (optional)").spawn(body, env);
             let ic = spawn_ime_input(body, initial_icon);
             body.commands().entity(ic).insert(EditorField::Icon);
+            crate::windows::spawn_icon_hint(body);
 
             super::ui::spawn_font(body, env, source);
             color::spawn(body, Paint::Fill, shape.style.fill.as_deref());
