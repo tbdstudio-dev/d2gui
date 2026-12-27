@@ -803,7 +803,7 @@ a -> b"#;
     Theme(4).apply(&mut w);
     let code = &w.resource::<D2SourceState>().code;
     for item in [
-        "theme-id: 4",
+        "theme: 4",
         "sketch: true",
         "layout-engine: elk",
         "pad: 20",
@@ -811,15 +811,16 @@ a -> b"#;
     ] {
         assert!(code.contains(item), "{code}");
     }
+    assert!(!code.contains("theme-id:"), "{code}");
     ToggleSketch.apply(&mut w);
     Engine(Some(D2LayoutEngine::Dagre)).apply(&mut w);
     let code = &w.resource::<D2SourceState>().code;
     assert!(!code.contains("sketch:"));
-    assert!(code.contains("theme-id: 4"));
+    assert!(code.contains("theme: 4"));
     assert!(code.contains("layout-engine: dagre"));
     Theme(0).apply(&mut w);
     let code = &w.resource::<D2SourceState>().code;
-    assert!(!code.contains("theme-id:"));
+    assert!(!code.contains("theme:") && !code.contains("theme-id:"));
     assert!(code.contains("pad: 20"));
     Import(import::parse("x -> y").unwrap()).apply(&mut w);
     assert!(!w.resource::<D2SourceState>().code.contains("vars:"));
@@ -1115,7 +1116,7 @@ fn child_toolbar_updates_document_config_without_copying_it_to_boards() {
         for i in [0, 1] {
             Board(Select(i)).apply(&mut w);
             let vars = w.query::<&CanvasVars>().single(&w).unwrap();
-            assert_eq!(vars.get_d2_config("theme-id"), Some("3"));
+            assert_eq!(vars.get_d2_config("theme"), Some("3"));
             assert_eq!(vars.get_d2_config("sketch"), Some("true"));
             assert_eq!(vars.get_d2_config("layout-engine"), Some("elk"));
             let b = w.resource::<Boards>();
@@ -1132,7 +1133,7 @@ fn child_toolbar_updates_document_config_without_copying_it_to_boards() {
         Theme(0).apply(&mut w);
         Board(Select(0)).apply(&mut w);
         let code = &w.resource::<D2SourceState>().code;
-        assert!(!code.contains("theme-id:") && !code.contains("sketch:"));
+        assert!(!code.contains("theme:") && !code.contains("theme-id:") && !code.contains("sketch:"));
         assert!(code.contains("b: "));
     }
 }

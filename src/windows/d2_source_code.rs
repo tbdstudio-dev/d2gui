@@ -567,25 +567,25 @@ fn source_edits_replace_toolbar_vars() {
     let world = app.world_mut();
     let root = world.spawn_empty().id();
     world.commands().entity(root).with_children(|body| {
-        SourceEditor("vars.d2-config.theme-id: 3\nvars.d2-config.sketch: true\na -> b")
+        SourceEditor("vars.d2-config.theme: 3\nvars.d2-config.sketch: true\na -> b")
             .spawn(body, &VutEnvironment::default());
     });
     world.flush();
     app.update();
     let world = app.world_mut();
     let vars = world.query::<&CanvasVars>().single(world).unwrap();
-    assert_eq!(vars.get_d2_config("theme-id"), Some("3"));
+    assert_eq!(vars.get_d2_config("theme"), Some("3"));
     assert_eq!(vars.get_d2_config("sketch"), Some("true"));
     let area = world
         .query_filtered::<Entity, With<D2SourceCodeTextArea>>()
         .single(world)
         .unwrap();
     world.get_mut::<ImeInputBox>(area).unwrap().value =
-        "vars: {d2-config: {theme-id: 5}}\na -> b".into();
+        "vars: {d2-config: {theme: 5}}\na -> b".into();
     app.update();
     let world = app.world_mut();
     let vars = world.query::<&CanvasVars>().single(world).unwrap();
-    assert_eq!(vars.get_d2_config("theme-id"), Some("5"));
+    assert_eq!(vars.get_d2_config("theme"), Some("5"));
     assert_eq!(vars.get_d2_config("sketch"), None);
     world.get_mut::<ImeInputBox>(area).unwrap().value = "a -> b".into();
     app.update();

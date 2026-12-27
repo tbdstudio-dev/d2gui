@@ -549,7 +549,13 @@ fn sync_settings(
         update(e, &label.text(settings));
     }
     for e in &theme {
-        update(e, &format!("Theme: {}", value("theme-id").unwrap_or("0")));
+        update(
+            e,
+            &format!(
+                "Theme: {}",
+                value("theme").or_else(|| value("theme-id")).unwrap_or("0")
+            ),
+        );
     }
     for e in &engine {
         update(

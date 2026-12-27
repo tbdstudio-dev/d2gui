@@ -375,8 +375,14 @@ impl CanvasAction {
                     .cloned()
                     .unwrap_or_default();
                 match self {
-                    Theme(0) => vars.remove_d2_config("theme-id"),
-                    Theme(id) => vars.set_d2_config("theme-id", id.to_string()),
+                    Theme(0) => {
+                        vars.remove_d2_config("theme");
+                        vars.remove_d2_config("theme-id");
+                    }
+                    Theme(id) => {
+                        vars.remove_d2_config("theme-id");
+                        vars.set_d2_config("theme", id.to_string());
+                    }
                     Engine(None) => vars.remove_d2_config("layout-engine"),
                     Engine(Some(engine)) => vars.set_d2_config("layout-engine", engine.as_d2()),
                     ToggleSketch if vars.get_d2_config("sketch") == Some("true") => {

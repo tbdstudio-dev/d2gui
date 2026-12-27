@@ -266,7 +266,7 @@ impl VariableEdit {
 fn hand_limit_allows_replacement_and_reuse() {
     use VariableEdit::*;
     let mut vars = CanvasVars::default();
-    vars.set_d2_config("theme-id", "3");
+    vars.set_d2_config("theme", "3");
     for i in 0..HAND_LIMIT {
         vars = Add(D2Var::new(format!("v{i}"), "1"))
             .updated(&vars, "")
@@ -280,5 +280,5 @@ fn hand_limit_allows_replacement_and_reuse() {
     vars = Remove("v1".into()).updated(&vars, "${v11}").unwrap();
     vars = extra.updated(&vars, "").unwrap();
     assert_eq!(vars.vars.len(), HAND_LIMIT);
-    assert_eq!(vars.get_d2_config("theme-id"), Some("3"));
+    assert_eq!(vars.get_d2_config("theme"), Some("3"));
 }
