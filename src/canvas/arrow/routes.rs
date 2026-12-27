@@ -20,8 +20,20 @@ pub(crate) struct ArrowRoutes {
 pub(crate) fn route_arrows(
     arrows: Query<(Entity, &CanvasArrow)>,
     shapes: Query<(&Transform, &CanvasShape)>,
+    changed_shapes: Query<(), (With<CanvasShape>, Or<(Changed<Transform>, Changed<CanvasShape>)>)>,
+    changed_arrows: Query<(), Changed<CanvasArrow>>,
+    mut removed_arrows: RemovedComponents<CanvasArrow>,
+    mut removed_shapes: RemovedComponents<CanvasShape>,
     mut routes: ResMut<ArrowRoutes>,
 ) {
+    let removed = removed_arrows.read().next().is_some() | removed_shapes.read().next().is_some();
+    if !routes.is_added()
+        && !removed
+        && changed_shapes.is_empty()
+        && changed_arrows.is_empty()
+    {
+        return;
+    }
     let mut groups = HashMap::<_, Vec<_>>::new();
     for (entity, arrow) in &arrows {
         for (i, pair) in arrow.nodes.windows(2).enumerate() {

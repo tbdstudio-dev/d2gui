@@ -203,10 +203,12 @@ async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, 
     let mounted = null;
     for (let i = 0; i < count; i++) {
       label.textContent = "匯出 GIF · " + (i + 1) + " / " + count;
+      let paletteKey = 0;
       if (boards.length >= 2) {
         const active = boardOnly
           ? i
           : Math.floor((((i / fps) * 1000) % cycleMs) / stepMs) % boards.length;
+        paletteKey = active;
         const next = boards[active];
         if (mounted !== next) {
           mounted?.remove();
@@ -225,7 +227,7 @@ async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, 
       // Wait for acknowledgement before allocating another frame.
       const bytes = await new Promise(resolve => {
         worker.onmessage = e => resolve(e.data);
-        worker.postMessage({pixels, width, height, delay, last: i === count - 1}, [pixels.buffer]);
+        worker.postMessage({pixels, width, height, delay, paletteKey, last: i === count - 1}, [pixels.buffer]);
       });
       progress.value = i + 1;
       if (bytes) return new Blob([bytes], {type: "image/gif"});

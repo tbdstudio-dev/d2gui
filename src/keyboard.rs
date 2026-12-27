@@ -65,12 +65,16 @@ pub(crate) fn dispatch_keyboard(
 ) {
     use KeyCode::*;
 
-    let ime_action = poll_ime_action();
     let primary = keys.any_pressed([ControlLeft, ControlRight, SuperLeft, SuperRight]);
     let shift = keys.any_pressed([ShiftLeft, ShiftRight]);
     let alt = keys.any_pressed([AltLeft, AltRight]);
     let enter = keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter);
     let focused_input = inputs.iter().find(|b| b.focused);
+    let ime_action = if focused_input.is_some() || modal.is_any_open() {
+        poll_ime_action()
+    } else {
+        None
+    };
 
     // 1. Modals/popups own Escape (cancel) and Enter (confirm).
     if modal.is_any_open() {
