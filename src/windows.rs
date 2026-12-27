@@ -12,10 +12,7 @@ pub use add_shape_modal::{AddShapeModalOverlay, AddShapeModalPlugin, spawn_add_s
 pub use arrow_editor_modal::ArrowEditorPlugin;
 pub use d2_source_code::D2SourceCodePlugin;
 pub use d2_svg::SvgImgPlugin;
-pub use d2_svg::spawn_d2_svg_window;
-pub use import_d2_modal::{
-    ImportD2ModalOverlay, ImportD2ModalPlugin, ToggleImportD2Modal, spawn_import_d2_modal,
-};
+pub use import_d2_modal::{ImportD2ModalOverlay, ImportD2ModalPlugin, spawn_import_d2_modal};
 pub use shape_editor_modal::ShapeEditorPlugin;
 pub use toolbar::ToolbarPlugin;
 

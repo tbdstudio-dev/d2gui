@@ -1,5 +1,6 @@
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
 use vut::{AnimatedVector, AnimatedVectorView, HasModifier, VutEnvironment, Widget};
@@ -24,6 +25,7 @@ struct FetchedIconPayload {
 pub struct IconFetchChannel {
     tx: Sender<FetchedIconPayload>,
     rx: Mutex<Receiver<FetchedIconPayload>>,
+    cache: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl Default for IconFetchChannel {
@@ -32,6 +34,7 @@ impl Default for IconFetchChannel {
         Self {
             tx,
             rx: Mutex::new(rx),
+            cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -128,17 +131,34 @@ pub fn spawn_svg_icon_slots(
             .trim_matches('"')
             .to_string();
 
+        if let Ok(cache) = channel.cache.lock()
+            && let Some(bytes) = cache.get(&raw_url)
+        {
+            let _ = tx.send(FetchedIconPayload {
+                target_entity: slot_entity,
+                width,
+                height,
+                url: raw_url,
+                bytes: bytes.clone(),
+            });
+            continue;
+        }
+
         #[cfg(target_arch = "wasm32")]
         let fetch_url = raw_url.replace("https://icons.d2lang.com/", "/d2-icons/");
 
         #[cfg(not(target_arch = "wasm32"))]
         let fetch_url = raw_url.clone();
 
+        let cache = Arc::clone(&channel.cache);
         let req = ehttp::Request::get(&fetch_url);
 
         ehttp::fetch(req, move |res| {
             if let Ok(resp) = res {
                 if resp.ok && !resp.bytes.is_empty() {
+                    if let Ok(mut map) = cache.lock() {
+                        map.insert(raw_url.clone(), resp.bytes.clone());
+                    }
                     let _ = tx.send(FetchedIconPayload {
                         target_entity: slot_entity,
                         width,
@@ -154,23 +174,6 @@ pub fn spawn_svg_icon_slots(
             }
         });
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn encode_uri_component(s: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(s.len() * 2);
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => {
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
 }
 
 fn bytes_contain_svg_tag(bytes: &[u8]) -> bool {

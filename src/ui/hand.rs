@@ -422,12 +422,18 @@ fn editor(
             commands.entity(e).despawn();
             return;
         }
-        Action::Delete => VariableEdit::Remove(fields.old.clone().unwrap()),
+        Action::Delete => {
+            let Some(old) = fields.old.clone() else {
+                return;
+            };
+            VariableEdit::Remove(old)
+        }
         Action::Save => {
-            let v = D2Var::new(
-                inputs.get(fields.key).unwrap().value.trim(),
-                inputs.get(fields.value).unwrap().value.trim(),
-            );
+            let (Ok(key_box), Ok(val_box)) = (inputs.get(fields.key), inputs.get(fields.value))
+            else {
+                return;
+            };
+            let v = D2Var::new(key_box.value.trim(), val_box.value.trim());
             match &fields.old {
                 Some(k) => VariableEdit::Replace(k.clone(), v),
                 None => VariableEdit::Add(v),
@@ -439,7 +445,9 @@ fn editor(
         .updated(&old, &source.code)
         .and_then(|next| variable_source(&source.code, &old, &next))
     {
-        texts.get_mut(fields.error).unwrap().0 = msg.into();
+        if let Ok(mut err_text) = texts.get_mut(fields.error) {
+            err_text.0 = msg.into();
+        }
         return;
     }
     commands.entity(e).despawn();

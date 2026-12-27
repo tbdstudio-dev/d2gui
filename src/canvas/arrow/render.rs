@@ -144,8 +144,9 @@ pub(crate) fn update_and_draw_canvas_arrows(
             assets.delete_material.clone()
         } else if hovered {
             assets.hover_material.clone()
-        } else if let Some(col) = custom_color {
-            assets.get_or_insert_color(arrow.style.stroke.as_ref().unwrap(), col, &mut materials)
+        } else if let (Some(stroke_key), Some(col)) = (arrow.style.stroke.as_deref(), custom_color)
+        {
+            assets.get_or_insert_color(stroke_key, col, &mut materials)
         } else {
             assets.material.clone()
         };

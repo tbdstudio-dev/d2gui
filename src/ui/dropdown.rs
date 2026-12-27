@@ -22,6 +22,7 @@ pub struct DropdownScrollList;
 /// 當任一下拉選單被點擊展開時觸發的全域事件（供外部模組監聽，例如隱藏 Tooltip）
 #[derive(Event)]
 pub struct DropdownOpened {
+    #[allow(dead_code)]
     pub anchor: Entity,
 }
 

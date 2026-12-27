@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::window::PrimaryWindow;
 use vut::{
-    BodyText, ButtonShape, GlassSurface, HasModifier, ThemedStyle, UiButton, VutEnvironment, Widget,
+    BodyText, ButtonShape, GlassSurface, ThemedStyle, UiButton, VutEnvironment, Widget,
 };
 use vut_core::TextRole;
 
