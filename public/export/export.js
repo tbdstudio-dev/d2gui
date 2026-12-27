@@ -1,4 +1,4 @@
-function chooseExportOptions(format, width, height, defaultSeconds = 3) {
+function chooseExportOptions(format, width, height, {defaultSeconds = 3, boardFrameCount = 0} = {}) {
   const dialog = document.getElementById("export-dialog");
   const form = dialog.querySelector("form");
   const fields = form.elements;
@@ -9,14 +9,15 @@ function chooseExportOptions(format, width, height, defaultSeconds = 3) {
   dialog.returnValue = "";
   form.querySelector("h2").textContent = "匯出 " + format;
   const animated = format === "GIF";
-  document.getElementById("gif-settings").hidden = !animated;
-  fields.seconds.disabled = !animated;
+  const showGifTiming = animated && !boardFrameCount;
+  document.getElementById("gif-settings").hidden = !showGifTiming;
+  fields.seconds.disabled = !showGifTiming;
   fields.transparent.checked = !animated && format !== "JPG";
   fields.transparent.parentElement.hidden = !fields.transparent.checked;
   fields.quality.parentElement.hidden = animated || format === "PNG";
   const pixels = n => Math.max(1, Math.round(n));
   const fits = (w, h) => w <= 8192 && h <= 8192 && w * h <= 16777216;
-  const frameCount = () => Number(fields.fps.value) * fields.seconds.valueAsNumber;
+  const frameCount = () => boardFrameCount || Number(fields.fps.value) * fields.seconds.valueAsNumber;
   const pixelLimit = () => animated ? Math.min(16777216, 200_000_000 / frameCount()) : 16777216;
   function refresh() {
     const w = fields.width.valueAsNumber;
@@ -100,7 +101,8 @@ async function rasterizeDiagram(svg, format) {
     cycleMs = ms > 0 ? ms : boards.length * 1200;
     defaultSeconds = Math.min(30, Math.max(1, Math.ceil(cycleMs / 1000)));
   }
-  const options = await chooseExportOptions(format, width, height, defaultSeconds);
+  const boardFrameCount = format === "GIF" && !paths.length && boards.length >= 2 ? boards.length : 0;
+  const options = await chooseExportOptions(format, width, height, {defaultSeconds, boardFrameCount});
   if (!options) return null;
   if (options.transparent) {
     // D2 places its background directly under the diagram, outside shape groups.
@@ -168,7 +170,8 @@ async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, 
   const dialog = document.getElementById("export-progress");
   const progress = dialog.querySelector("progress");
   const label = dialog.querySelector("output");
-  const count = fps * seconds;
+  const boardOnly = !paths.length && boards.length >= 2;
+  const count = boardOnly ? boards.length : fps * seconds;
   const worker = new Worker(new URL("./gif-worker.js", import.meta.url), {type: "module"});
   const failure = new Promise((_, reject) => {
     worker.onerror = e => reject(new Error(e.message || "GIF 編碼器載入失敗"));
@@ -195,12 +198,15 @@ async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, 
   // Freeze D2's CSS dashdraw animation and swap the active board deterministically.
   const ticks = i => Math.round(i * 100 / fps); // GIF stores centiseconds.
   const stepMs = boards.length >= 2 ? cycleMs / boards.length : 0;
+  const boardDelay = Math.max(10, Math.round(stepMs / 10) * 10);
   async function render() {
     let mounted = null;
     for (let i = 0; i < count; i++) {
       label.textContent = "匯出 GIF · " + (i + 1) + " / " + count;
       if (boards.length >= 2) {
-        const active = Math.floor((((i / fps) * 1000) % cycleMs) / stepMs) % boards.length;
+        const active = boardOnly
+          ? i
+          : Math.floor((((i / fps) * 1000) % cycleMs) / stepMs) % boards.length;
         const next = boards[active];
         if (mounted !== next) {
           mounted?.remove();
@@ -215,7 +221,7 @@ async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, 
       await draw();
       if (!dialog.open) return null;
       const pixels = ctx.getImageData(0, 0, width, height).data;
-      const delay = 10 * (ticks(i + 1) - ticks(i));
+      const delay = boardOnly ? boardDelay : 10 * (ticks(i + 1) - ticks(i));
       // Wait for acknowledgement before allocating another frame.
       const bytes = await new Promise(resolve => {
         worker.onmessage = e => resolve(e.data);
