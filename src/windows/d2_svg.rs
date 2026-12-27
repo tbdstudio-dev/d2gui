@@ -29,7 +29,7 @@ impl Plugin for SvgImgPlugin {
             .add_systems(Update, poll_fetched_d2_icons)
             .add_systems(
                 PostUpdate,
-                resolve_svg_window_position.after(bevy::ui::UiSystems::Layout),
+                resolve_window_position::<D2SvgWindow>.after(bevy::ui::UiSystems::Layout),
             )
             .add_observer(on_toggle_d2_svg_window)
             .add_observer(export_diagram);
@@ -56,8 +56,8 @@ struct ExportDiagram(&'static str);
 
 // VUT resize handles read left in logical pixels and fall back to zero for Auto.
 // Resolve the initial right inset once the workspace has its actual size.
-fn resolve_svg_window_position(
-    mut windows: Query<(&mut Node, &ComputedNode, &ChildOf), With<D2SvgWindow>>,
+pub(crate) fn resolve_window_position<T: Component>(
+    mut windows: Query<(&mut Node, &ComputedNode, &ChildOf), With<T>>,
     parents: Query<&ComputedNode>,
 ) {
     for (mut node, window, parent) in &mut windows {

@@ -23,6 +23,11 @@ impl Plugin for BoardPlugin {
             .add_observer(open_dialog)
             .add_observer(finish)
             .add_systems(Startup, |mut commands: Commands| commands.trigger(Toggle))
+            .add_systems(
+                PostUpdate,
+                crate::windows::d2_svg::resolve_window_position::<BoardWindow>
+                    .after(bevy::ui::UiSystems::Layout),
+            )
             .add_systems(Update, (refresh, dialog_keys, update_status));
     }
 }
@@ -68,8 +73,8 @@ fn toggle(
             .frosted(true)
             .state_key("win_boards")
             .absolute()
-            .left(px(24))
-            .top(px(190))
+            .right(px(24))
+            .top(px(76))
             .width(px(522))
             .height(px(98))
             .flex_grow(0.)
@@ -543,6 +548,14 @@ fn toolbar_rebuilds_only_when_the_menu_changes() {
     app.insert_resource(UiRootEntity(root));
     app.update();
     let world = app.world_mut();
+    let window = world
+        .query_filtered::<&Node, With<BoardWindow>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(
+        (window.left, window.right, window.top),
+        (Val::Auto, px(24), px(76))
+    );
     assert_eq!(world.query::<&Row>().iter(world).count(), 1);
     world.trigger(Dialog::Add(Kind::Steps));
     world.flush();
