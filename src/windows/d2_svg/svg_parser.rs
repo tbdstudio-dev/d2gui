@@ -66,6 +66,7 @@ pub(super) fn inner_viewbox(svg: &str) -> (f32, f32, f32, f32) {
 }
 
 pub(super) fn extract_svg_texts(doc: &roxmltree::Document<'_>) -> Vec<SvgText> {
+    let (css_fills, _) = parse_d2_css_colors(doc.input_text());
     let mut out = Vec::new();
 
     for node in doc.descendants().filter(|n| n.has_tag_name("text")) {
@@ -97,6 +98,11 @@ pub(super) fn extract_svg_texts(doc: &roxmltree::Document<'_>) -> Vec<SvgText> {
             };
         let color = style_val(style, "fill")
             .or_else(|| node.attribute("fill"))
+            .or_else(|| {
+                class
+                    .split_whitespace()
+                    .find_map(|token| css_fills.get(token).map(String::as_str))
+            })
             .and_then(|v| Srgba::hex(v).ok())
             .map(Color::Srgba)
             .unwrap_or(Color::srgb_u8(0x0A, 0x0F, 0x25));
