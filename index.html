@@ -292,6 +292,41 @@
       }
     }
 
+    // VUT doesn't run CSS keyframes. Keep the common viewport and definitions,
+    // but expose just one D2 transition group to the vector and text parsers.
+    async function boardPreviews(svg, interval, request) {
+      if (!svg.includes("d2Transition")) return null;
+      const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+      const groups = [...doc.querySelectorAll("g[style]")].filter(
+        g => g.style.animationName.startsWith("d2Transition")
+      );
+      if (groups.length < 2) return null;
+      const duration = groups[0].style.animationDuration;
+      const cycle = parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000);
+      const delay = cycle > 0 ? cycle / groups.length : interval;
+      if (!(delay > 0)) return null;
+
+      const marker = doc.createComment("board");
+      groups[0].before(marker);
+      for (const group of groups) group.remove();
+      const xml = new XMLSerializer();
+      const frames = [];
+      for (const group of groups) {
+        if (request !== generation) return null;
+        group.style.removeProperty("animation");
+        marker.before(group);
+        const vector = xml.serializeToString(doc);
+        group.remove();
+        const layers = await blockPreview(vector).catch(err => {
+          console.warn("D2 board overlay failed", err);
+          return null;
+        });
+        frames.push(layers ?? {vector});
+      }
+      return {frames, delay};
+    }
+
+    let playback = null;
     let preview = null;
     let renderError = "";
     window.readD2Error = () => renderError;
@@ -316,17 +351,25 @@
         try {
           const svg = await window.renderD2Svg(code, animateInterval);
           if (typeof svg !== "string" || !svg.includes("<svg")) throw new Error("D2 returned no SVG");
-          const layers = await blockPreview(svg).catch(err => {
+          if (request !== generation) return;
+          const sequence = await boardPreviews(svg, animateInterval, request).catch(err => {
+            console.warn("D2 animation preview failed", err);
+            return null;
+          });
+          if (request !== generation) return;
+          const layers = sequence?.frames[0] ?? await blockPreview(svg).catch(err => {
             console.warn("D2 block preview failed", err);
             return null;
           });
           if (request !== generation) return;
+          playback = sequence;
           preview = layers;
           renderError = "";
           window._latestD2Svg = svg;
           window._d2RenderVersion += 1;
         } catch (err) {
           if (request !== generation) return;
+          playback = null;
           preview = null;
           renderError = describeD2Error(err);
           window._latestD2Svg = "";
@@ -336,12 +379,12 @@
       }, 250);
     };
 
-    window.getD2RenderVersion = function () {
-      return window._d2RenderVersion || 0;
-    };
-
-    window.readD2Preview = () => preview?.vector ?? "";
-    window.readD2Overlay = () => preview?.overlay ?? "";
+    // Only a new render changes the version. Bevy keeps the frame nodes alive.
+    window.getD2RenderVersion = () => window._d2RenderVersion;
+    window.getD2FrameCount = () => playback?.frames.length ?? 1;
+    window.getD2FrameDelay = () => playback?.delay ?? 0;
+    window.readD2Preview = (i = 0) => (playback?.frames[i] ?? preview)?.vector ?? "";
+    window.readD2Overlay = (i = 0) => (playback?.frames[i] ?? preview)?.overlay ?? "";
     window.readLatestD2Svg = function () {
       return window._latestD2Svg || "";
     };

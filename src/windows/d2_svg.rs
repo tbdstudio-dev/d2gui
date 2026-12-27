@@ -257,22 +257,15 @@ pub fn sync_d2_svg_on_window_resize(
     }
 }
 
-pub fn rebuild_d2_svg_stage(
+fn spawn_svg_frame(
     commands: &mut Commands,
     stage_entity: Entity,
     slot: &mut D2SvgViewportSlot,
     slot_node: &Node,
-    children_q: &Query<&Children>,
     icon_channel: &svg_img::IconFetchChannel,
-    original: &str,
-    preview: &str,
+    svg_str: &str,
     overlay: String,
 ) -> Result<(), String> {
-    let svg_str = if preview.is_empty() {
-        original
-    } else {
-        preview
-    };
     let doc = roxmltree::Document::parse(svg_str).map_err(|e| format!("Invalid SVG: {e}"))?;
     let diagram = diagram_svg(&doc);
     let smil_svg = d2_dash_svg_to_smil(diagram);
@@ -295,14 +288,6 @@ pub fn rebuild_d2_svg_stage(
     slot.vb_y = vb_y;
     slot.vb_w = vb_w;
     slot.vb_h = vb_h;
-    slot.latest_svg = original.to_string();
-
-    if let Ok(children) = children_q.get(stage_entity) {
-        for child in children.iter() {
-            commands.entity(child).despawn();
-        }
-    }
-
     let vp_w = match slot_node.width {
         Val::Px(w) => w,
         _ => INITIAL_WIN_W - 24.0,
