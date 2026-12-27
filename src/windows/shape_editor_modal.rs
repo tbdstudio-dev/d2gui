@@ -118,25 +118,12 @@ fn on_delete_shape_editor(
     }
 }
 
-fn contains_d2_var(value: &str) -> bool {
-    value
-        .find("${")
-        .is_some_and(|start| value[start + 2..].contains('}'))
-}
-
 pub(super) fn validate_shape_for_save(shape: &CanvasShape) -> Result<(), &'static str> {
     if let ShapeKind::Basic(b) = &shape.kind
         && b.kind == BasicShapeKind::Image
+        && b.icon.as_deref().map(str::trim).is_none_or(str::is_empty)
     {
-        let Some(url) = b.icon.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-            return Err("Shape type 'image' requires an SVG URL in Icon URL.");
-        };
-        if !contains_d2_var(url) {
-            let path_part = url.split(['?', '#']).next().unwrap_or(url);
-            if !path_part.to_ascii_lowercase().ends_with(".svg") {
-                return Err("Icon URL must end with .svg when shape type is 'image'.");
-            }
-        }
+        return Err("Shape type 'image' requires an Icon URL.");
     }
     Ok(())
 }
@@ -208,20 +195,18 @@ fn on_cancel_shape_editor(
 }
 
 #[test]
-fn validate_shape_for_save_allows_var_icon_for_image() {
+fn validate_shape_for_save_requires_non_empty_icon_for_image() {
     let mut shape = CanvasShape::new("gg".into(), "gg".into(), ShapeKind::from_d2("image"));
-    if let ShapeKind::Basic(b) = &mut shape.kind {
-        b.icon = Some("${link}".into());
-    }
-    assert!(validate_shape_for_save(&shape).is_ok());
-
-    if let ShapeKind::Basic(b) = &mut shape.kind {
-        b.icon = Some("https://example.com/icon.png".into());
-    }
     assert!(validate_shape_for_save(&shape).is_err());
 
-    if let ShapeKind::Basic(b) = &mut shape.kind {
-        b.icon = Some("https://icons.d2lang.com/icons/aws/compute/ec2.svg".into());
+    for url in [
+        "${link}",
+        "https://example.com/icon.png",
+        "https://icons.d2lang.com/icons/aws/compute/ec2.svg",
+    ] {
+        if let ShapeKind::Basic(b) = &mut shape.kind {
+            b.icon = Some(url.into());
+        }
+        assert!(validate_shape_for_save(&shape).is_ok());
     }
-    assert!(validate_shape_for_save(&shape).is_ok());
 }

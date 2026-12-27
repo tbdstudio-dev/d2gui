@@ -13,12 +13,14 @@ pub struct D2SvgIconSlot {
     pub orig_h: f32,
 }
 
+const BROKEN_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 2 H16 L21 7 V22 H3 Z" fill="#CBE0FB" stroke="#8C8C8C" stroke-width="1.6" stroke-linejoin="miter"/><path d="M16 2 V7 H21 Z" fill="#FFFFFF" stroke="#8C8C8C" stroke-width="1.6" stroke-linejoin="miter"/><path d="M6.2 10.6 H12.2 C13.1 10.6 13.7 9.9 13.7 9.1 C13.7 8.4 13.1 7.8 12.4 7.7 C12.1 6.5 11.1 5.7 9.9 5.7 C8.6 5.7 7.6 6.6 7.4 7.8 C6.5 7.9 5.8 8.6 5.8 9.5 C5.8 10.1 6.0 10.6 6.2 10.6 Z" fill="#FFFFFF"/><path d="M4 21.2 C6.2 15.6 9.6 13.8 12.6 15.2 C15.2 16.4 17.4 18.2 20 21.2 Z" fill="#58A528"/><path d="M10.5 23 L23 10.5 L23 14.2 L14.2 23 Z" fill="#FFFFFF"/></svg>"##;
+
 struct FetchedIconPayload {
     target_entity: Entity,
     width: f32,
     height: f32,
     url: String,
-    bytes: Vec<u8>,
+    bytes: Option<Vec<u8>>,
 }
 
 #[derive(Resource)]
@@ -139,7 +141,7 @@ pub fn spawn_svg_icon_slots(
                 width,
                 height,
                 url: raw_url,
-                bytes: bytes.clone(),
+                bytes: Some(bytes.clone()),
             });
             continue;
         }
@@ -154,24 +156,29 @@ pub fn spawn_svg_icon_slots(
         let req = ehttp::Request::get(&fetch_url);
 
         ehttp::fetch(req, move |res| {
-            if let Ok(resp) = res {
-                if resp.ok && !resp.bytes.is_empty() {
+            let bytes = match res {
+                Ok(resp) if resp.ok && !resp.bytes.is_empty() => {
                     if let Ok(mut map) = cache.lock() {
                         map.insert(raw_url.clone(), resp.bytes.clone());
                     }
-                    let _ = tx.send(FetchedIconPayload {
-                        target_entity: slot_entity,
-                        width,
-                        height,
-                        url: raw_url,
-                        bytes: resp.bytes,
-                    });
-                } else {
-                    warn!("D2 Icon HTTP status ({}): {}", resp.status, fetch_url);
+                    Some(resp.bytes)
                 }
-            } else if let Err(err) = res {
-                warn!("D2 Icon fetch failed ({}): {}", fetch_url, err);
-            }
+                Ok(resp) => {
+                    warn!("D2 Icon HTTP status ({}): {}", resp.status, fetch_url);
+                    None
+                }
+                Err(err) => {
+                    warn!("D2 Icon fetch failed ({}): {}", fetch_url, err);
+                    None
+                }
+            };
+            let _ = tx.send(FetchedIconPayload {
+                target_entity: slot_entity,
+                width,
+                height,
+                url: raw_url,
+                bytes,
+            });
         });
     }
 }
@@ -191,6 +198,35 @@ fn bytes_contain_svg_tag(bytes: &[u8]) -> bool {
     false
 }
 
+fn spawn_svg_icon(
+    commands: &mut Commands,
+    target_entity: Entity,
+    width: f32,
+    height: f32,
+    env: &VutEnvironment,
+    svg: &str,
+) -> bool {
+    let Ok(vec_icon) = AnimatedVector::from_svg_str(svg) else {
+        return false;
+    };
+    commands.entity(target_entity).with_children(|slot| {
+        let icon_ent = AnimatedVectorView::new(vec_icon)
+            .width(width)
+            .height(height)
+            .spawn(slot, env);
+
+        slot.commands().entity(icon_ent).insert((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    });
+    true
+}
+
 pub(super) fn poll_fetched_d2_icons(
     channel: Res<IconFetchChannel>,
     mut commands: Commands,
@@ -208,31 +244,32 @@ pub(super) fn poll_fetched_d2_icons(
             continue;
         }
 
+        let Some(bytes) = payload.bytes else {
+            spawn_svg_icon(
+                &mut commands,
+                payload.target_entity,
+                payload.width,
+                payload.height,
+                &env,
+                BROKEN_ICON_SVG,
+            );
+            continue;
+        };
+
         let is_svg =
-            payload.url.to_lowercase().ends_with(".svg") || bytes_contain_svg_tag(&payload.bytes);
+            payload.url.to_lowercase().ends_with(".svg") || bytes_contain_svg_tag(&bytes);
 
-        if is_svg {
-            if let Ok(raw_svg) = String::from_utf8(payload.bytes) {
-                if let Ok(vec_icon) = AnimatedVector::from_svg_str(&raw_svg) {
-                    commands
-                        .entity(payload.target_entity)
-                        .with_children(|slot| {
-                            let icon_ent = AnimatedVectorView::new(vec_icon)
-                                .width(payload.width)
-                                .height(payload.height)
-                                .spawn(slot, &env);
-
-                            slot.commands().entity(icon_ent).insert((
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    height: Val::Percent(100.0),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        });
-                }
-            }
+        let rendered = if is_svg {
+            String::from_utf8(bytes).ok().is_some_and(|raw_svg| {
+                spawn_svg_icon(
+                    &mut commands,
+                    payload.target_entity,
+                    payload.width,
+                    payload.height,
+                    &env,
+                    &raw_svg,
+                )
+            })
         } else {
             let lower = payload.url.to_lowercase();
             let format = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
@@ -244,7 +281,7 @@ pub(super) fn poll_fetched_d2_icons(
             };
 
             if let Ok(bevy_img) = Image::from_buffer(
-                &payload.bytes,
+                &bytes,
                 bevy::image::ImageType::Format(format),
                 bevy::image::CompressedImageFormats::NONE,
                 true,
@@ -255,7 +292,21 @@ pub(super) fn poll_fetched_d2_icons(
                 commands
                     .entity(payload.target_entity)
                     .insert(ImageNode::new(handle));
+                true
+            } else {
+                false
             }
+        };
+
+        if !rendered {
+            spawn_svg_icon(
+                &mut commands,
+                payload.target_entity,
+                payload.width,
+                payload.height,
+                &env,
+                BROKEN_ICON_SVG,
+            );
         }
     }
 }
@@ -265,4 +316,9 @@ fn extract_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     let start = attrs.find(&key)? + key.len();
     let end = attrs[start..].find('"')? + start;
     Some(&attrs[start..end])
+}
+
+#[test]
+fn broken_icon_svg_parses() {
+    assert!(AnimatedVector::from_svg_str(BROKEN_ICON_SVG).is_ok());
 }
