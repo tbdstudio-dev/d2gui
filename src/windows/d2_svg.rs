@@ -26,7 +26,7 @@ impl Plugin for SvgImgPlugin {
         app.init_resource::<IconFetchChannel>()
             .add_systems(Startup, init_svg_img_window)
             .add_plugins((d2_tool::D2Plugin,))
-            .add_systems(Update, poll_fetched_d2_icons)
+            .add_systems(PostUpdate, poll_fetched_d2_icons)
             .add_systems(
                 PostUpdate,
                 resolve_window_position::<D2SvgWindow>.after(bevy::ui::UiSystems::Layout),

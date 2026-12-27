@@ -147,40 +147,86 @@ pub fn spawn_svg_icon_slots(
         }
 
         #[cfg(target_arch = "wasm32")]
-        let fetch_url = raw_url.replace("https://icons.d2lang.com/", "/d2-icons/");
+        let fetch_url = wasm_proxy_url(&raw_url);
 
         #[cfg(not(target_arch = "wasm32"))]
         let fetch_url = raw_url.clone();
 
-        let cache = Arc::clone(&channel.cache);
-        let req = ehttp::Request::get(&fetch_url);
+        let fallback_url = (fetch_url != raw_url).then(|| raw_url.clone());
+        fetch_icon_bytes(
+            fetch_url,
+            fallback_url,
+            raw_url,
+            slot_entity,
+            width,
+            height,
+            Arc::clone(&channel.cache),
+            tx,
+        );
+    }
+}
 
-        ehttp::fetch(req, move |res| {
-            let bytes = match res {
-                Ok(resp) if resp.ok && !resp.bytes.is_empty() => {
-                    if let Ok(mut map) = cache.lock() {
-                        map.insert(raw_url.clone(), resp.bytes.clone());
-                    }
-                    Some(resp.bytes)
+fn is_valid_icon_response(resp: &ehttp::Response) -> bool {
+    resp.ok
+        && !resp.bytes.is_empty()
+        && !resp
+            .content_type()
+            .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/html"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch_icon_bytes(
+    fetch_url: String,
+    fallback_url: Option<String>,
+    raw_url: String,
+    target_entity: Entity,
+    width: f32,
+    height: f32,
+    cache: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    tx: Sender<FetchedIconPayload>,
+) {
+    let req = ehttp::Request::get(&fetch_url);
+    ehttp::fetch(req, move |res| {
+        if let Ok(resp) = res {
+            if is_valid_icon_response(&resp) {
+                if let Ok(mut map) = cache.lock() {
+                    map.insert(raw_url.clone(), resp.bytes.clone());
                 }
-                Ok(resp) => {
-                    warn!("D2 Icon HTTP status ({}): {}", resp.status, fetch_url);
-                    None
-                }
-                Err(err) => {
-                    warn!("D2 Icon fetch failed ({}): {}", fetch_url, err);
-                    None
-                }
-            };
+                let _ = tx.send(FetchedIconPayload {
+                    target_entity,
+                    width,
+                    height,
+                    url: raw_url,
+                    bytes: Some(resp.bytes),
+                });
+                return;
+            }
+            warn!("D2 Icon HTTP status ({}): {}", resp.status, fetch_url);
+        } else if let Err(err) = res {
+            warn!("D2 Icon fetch failed ({}): {}", fetch_url, err);
+        }
+
+        if let Some(direct_url) = fallback_url {
+            fetch_icon_bytes(
+                direct_url,
+                None,
+                raw_url,
+                target_entity,
+                width,
+                height,
+                cache,
+                tx,
+            );
+        } else {
             let _ = tx.send(FetchedIconPayload {
-                target_entity: slot_entity,
+                target_entity,
                 width,
                 height,
                 url: raw_url,
-                bytes,
+                bytes: None,
             });
-        });
-    }
+        }
+    });
 }
 
 fn bytes_contain_svg_tag(bytes: &[u8]) -> bool {
@@ -318,7 +364,47 @@ fn extract_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     Some(&attrs[start..end])
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn percent_encode_query_value(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    out
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn wasm_proxy_url(raw_url: &str) -> String {
+    if let Some(rest) = raw_url.strip_prefix("https://icons.d2lang.com/") {
+        format!("/d2-icons/{rest}")
+    } else if raw_url.starts_with("https://") || raw_url.starts_with("http://") {
+        format!("/d2-icons/?url={}", percent_encode_query_value(raw_url))
+    } else {
+        raw_url.to_string()
+    }
+}
+
 #[test]
 fn broken_icon_svg_parses() {
     assert!(AnimatedVector::from_svg_str(BROKEN_ICON_SVG).is_ok());
+}
+
+#[test]
+fn wasm_proxy_url_routes_external_and_keeps_data_urls() {
+    assert_eq!(
+        wasm_proxy_url("https://icons.d2lang.com/icons/aws/compute/ec2.svg"),
+        "/d2-icons/icons/aws/compute/ec2.svg"
+    );
+    assert_eq!(
+        wasm_proxy_url("https://go.dev/images/go-logo-blue.svg"),
+        "/d2-icons/?url=https%3A%2F%2Fgo.dev%2Fimages%2Fgo-logo-blue.svg"
+    );
+    assert_eq!(
+        wasm_proxy_url("data:image/png;base64,abc"),
+        "data:image/png;base64,abc"
+    );
 }
