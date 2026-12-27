@@ -244,7 +244,7 @@
     // renderer cannot lay out. Let the browser paint just those groups, leaving
     // the vector diagram, animated edges and original download intact.
     async function blockPreview(svg) {
-      if (!svg.includes('<marker') && !svg.includes('light-code') && !svg.includes('data-mml-node') && !svg.includes('shadow-filter')) return null;
+      if (!svg.includes('<marker') && !svg.includes('<use') && !svg.includes('light-code') && !svg.includes('data-mml-node') && !svg.includes('shadow-filter')) return null;
       const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
       const diagram = doc.querySelector("svg.d2-svg");
       if (!diagram) return null;
@@ -259,28 +259,36 @@
       const markers = [...doc.querySelectorAll("marker")];
       const hasMarker = el => el.hasAttribute("marker-start") || el.hasAttribute("marker-end") ||
         el.style.markerStart || el.style.markerEnd;
-      // Animated D2 SVGs store shared paths in defs. Only expand references
-      // used by this frame, preserving the instance's coordinates and style.
-      for (const use of diagram.querySelectorAll("use")) {
-        if (use.closest("defs, marker")) continue;
-        const href = use.href.baseVal;
-        const edge = href.startsWith("#") && doc.getElementById(href.slice(1));
-        if (!edge || !edge.matches("path, line, polyline") || !hasMarker(edge)) continue;
-        const instance = document.createElementNS(diagram.namespaceURI, "g");
-        for (const attr of use.attributes) {
-          if (!["href", "x", "y"].includes(attr.localName)) instance.setAttribute(attr.name, attr.value);
+      // Animated D2 SVGs store shared shapes and paths in defs. Expand every
+      // reference used by this frame, preserving the instance's coordinates and style.
+      let expandedUse = false;
+      for (let pass = 0; pass < 4; pass++) {
+        const uses = [...diagram.querySelectorAll("use")].filter(u => !u.closest("defs, marker"));
+        if (!uses.length) break;
+        let changed = false;
+        for (const use of uses) {
+          const href = use.href.baseVal;
+          const target = href.startsWith("#") && doc.getElementById(href.slice(1));
+          if (!target) continue;
+          const instance = document.createElementNS(diagram.namespaceURI, "g");
+          for (const attr of use.attributes) {
+            if (!["href", "x", "y"].includes(attr.localName)) instance.setAttribute(attr.name, attr.value);
+          }
+          const copy = target.cloneNode(true);
+          copy.removeAttribute("id");
+          const x = use.x.baseVal.value, y = use.y.baseVal.value;
+          if (x || y) copy.setAttribute("transform", `translate(${x},${y}) ${copy.getAttribute("transform") || ""}`);
+          instance.append(copy);
+          use.replaceWith(instance);
+          changed = true;
+          expandedUse = true;
         }
-        const copy = edge.cloneNode(true);
-        copy.removeAttribute("id");
-        const x = use.x.baseVal.value, y = use.y.baseVal.value;
-        if (x || y) copy.setAttribute("transform", `translate(${x},${y}) ${copy.getAttribute("transform") || ""}`);
-        instance.append(copy);
-        use.replaceWith(instance);
+        if (!changed) break;
       }
       const edges = new Set([...diagram.querySelectorAll("path, line, polyline")].filter(
         el => markers.length && !el.closest("marker, defs") && hasMarker(el)
       ));
-      if (!groups.length && !edges.size) return shadows ? {vector: xml.serializeToString(doc)} : null;
+      if (!groups.length && !edges.size) return (shadows || expandedUse) ? {vector: xml.serializeToString(doc)} : null;
 
       const layer = diagram.cloneNode(false);
       layer.setAttribute("xmlns", "http://www.w3.org/2000/svg");
