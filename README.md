@@ -37,7 +37,7 @@ backend.api -> backend.db
 
 1. 點選畫布上的 **API**，調整 **Font size**，或在 **Font color** 輸入 `#A31ED2`。按 **Save** 後，在 **D2 Source Code** 看看哪些屬性改變了。
 2. 拖曳「後端服務」，觀察子圖形如何一起移動。畫布位置只用來整理工作區，**2D SVG** 由 D2 自動排版。想改變輸出方向，可以在 **Layout** 調整 **Direction**。
-3. 在 **2D SVG** 視窗按 **Download SVG**，下載 D2 產生的原始 SVG。
+3. 在 **2D SVG** 視窗點選右上角的 **Export**，可匯出原始 **SVG**，或轉存為 **PNG / JPG / WebP** 與動態 **GIF**（支援流動箭頭與多頁動畫）。
 
 ## 工具列與編輯操作
 
@@ -54,7 +54,13 @@ backend.api -> backend.db
 - **重疊連線**　點選重疊處，將滑鼠移到選單項目上預覽對應路徑，再選擇要編輯或刪除的連線。
 - **圖形屬性**　使用 **Parent Container** 建立巢狀容器。**D2 Width** 和 **D2 Height** 只影響 D2 輸出，留白交由 D2 決定。圓形與正方形只需填一邊。
 - **字級與顏色**　字級可設為 8–100。點色塊上的「＋」開啟瀏覽器選色器，或選用色票、輸入 HEX 色碼。按 **Auto** 恢復主題配色。
-- **快捷鍵**　復原使用 `Ctrl+Z`，重做使用 `Ctrl+Shift+Z`。macOS 請把 `Ctrl` 換成 `Command`。
+- **多頁圖表（Board Types）**　支援 **Steps**、**Scenarios** 與 **Layers** 三種模式，可新增、重新命名、複製、排序分頁，並在 **2D SVG** 視窗即時輪播預覽與匯出動態 GIF。`Steps` 會累積繼承前頁、`Scenarios` 只繼承 Base、`Layers` 各頁獨立；繼承而來的節點與連線會反灰鎖定（不可誤改／誤刪，但可作為連線端點），非父層分頁則自動隱藏。
+- **變數卡片（Variables）**　在畫布底部管理 D2 `vars` 變數卡片，點選可編輯或檢視引用關係。
+- **快捷鍵**　在沒有開啟彈窗且未聚焦輸入框時，支援單鍵切換工具列：
+  - `I` 匯入 D2、`A` 新增圖形、`C` 連線模式、`D` / `Delete` / `Backspace` 刪除模式、`Esc` 退出模式
+  - `L` 切換 Layout、`R` 切換 Direction、`E` 切換 Engine、`S` 切換手繪風格、`T` / `Shift+T` 切換主題
+  - `Ctrl+Z` 復原、`Ctrl+Shift+Z` 或 `Ctrl+Y` 重做（macOS 請將 `Ctrl` 換成 `Command`）
+  - 彈出視窗內支援 `Esc` 取消、`Enter` 套用（多行輸入框內為 `Ctrl/Cmd+Enter`）
 
 ## 原始碼、預覽與儲存
 
