@@ -433,9 +433,9 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
 
     // Only D2 shapes and connections with a stroke should draw outlines.
     // Fill-only label backgrounds inherit the SVG default of no stroke.
-    let svg_ns = ["http://w3.org", "/2000/svg"].concat();
+    // The extracted diagram can inherit xlink:href bindings from the discarded outer SVG.
     let out = format!(
-        r#"<?xml version="1.0" encoding="utf-8"?><svg xmlns="{svg_ns}" fill="none" stroke="none" stroke-width="2" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
+        r#"<?xml version="1.0" encoding="utf-8"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" fill="none" stroke="none" stroke-width="2" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
     );
     expand_d2_arrow_markers(&out)
 }
@@ -676,4 +676,28 @@ fn arrow_label_background_has_no_inherited_outline() {
     assert_eq!(pixel(19, 29), [255, 255, 0, 255]);
     assert_eq!(pixel(40, 8), [0, 0, 255, 255]);
     assert_eq!(pixel(3, 8), [255, 0, 0, 255]);
+}
+
+#[test]
+fn preview_preserves_xlink_inherited_from_outer_svg() {
+    let doc = roxmltree::Document::parse(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <svg class="d2-svg" viewBox="0 0 100 100">
+            <defs><rect id="board" width="40" height="20"/></defs>
+            <g style="animation: d2Transition-0 2s infinite"><use xlink:href="#board"/></g>
+          </svg>
+        </svg>"##,
+    )
+    .unwrap();
+    let vector = d2_dash_svg_to_smil(diagram_svg(&doc));
+    vut::AnimatedVector::from_svg_str(&vector).unwrap();
+    let preview = roxmltree::Document::parse(&vector).unwrap();
+    let node = preview
+        .descendants()
+        .find(|n| n.has_tag_name("use"))
+        .unwrap();
+    assert_eq!(
+        node.attribute(("http://www.w3.org/1999/xlink", "href")),
+        Some("#board")
+    );
 }

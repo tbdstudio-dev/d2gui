@@ -1,3 +1,4 @@
+pub mod boards;
 mod document_io;
 use super::arrow::{ArrowHeadAssets, spawn_canvas_arrow};
 use super::document::CanvasDocument;
@@ -12,7 +13,8 @@ use std::collections::VecDeque;
 pub struct ActionPlugin;
 impl Plugin for ActionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<History>()
+        app.init_resource::<boards::Boards>()
+            .init_resource::<History>()
             .init_resource::<DragState>()
             .add_systems(Update, shortcuts);
     }
@@ -22,6 +24,7 @@ impl Plugin for ActionPlugin {
 pub(super) struct DragState(pub Option<(Entity, Vec2)>);
 
 pub enum CanvasAction {
+    Board(boards::Edit),
     AddShape { shape: CanvasShape, position: Vec2 },
     Connect(Vec<ArrowNode>),
     Move { id: String, from: Vec2, to: Vec2 },
@@ -148,11 +151,35 @@ impl CanvasAction {
         {
             return;
         }
+        // Never regenerate the document from a stale board after a manual source edit.
+        if !matches!(self, Import(_) | Undo | Redo | Cancel | Save | Move { .. })
+            && let Some(b) = world.get_resource::<boards::Boards>()
+            && b.kind.is_some()
+            && b.source() != world.resource::<D2SourceState>().code
+        {
+            world.insert_resource(grid::GridWarning(
+                "Import the edited D2 source before editing boards".into(),
+                4.,
+            ));
+            return;
+        }
+        if matches!(self, DeleteShape(_) | DeleteArrow(_)) && boards::inherited_delete(world, &self)
+        {
+            if let Some(old) = h.preview.take() {
+                old.restore(world);
+            }
+            world.insert_resource(grid::GridWarning(
+                "Delete inherited items on the board where they were created".into(),
+                4.,
+            ));
+            return;
+        }
         if let Some(message) = grid::rejection(world, &self) {
             world.insert_resource(grid::GridWarning(message, 4.));
             return;
         }
         match self {
+            Board(edit) => boards::apply(world, h, edit),
             Variable(edit) => {
                 let before = CanvasDocument::capture(world);
                 let old = before.vars.clone().unwrap_or_default();
@@ -167,14 +194,29 @@ impl CanvasAction {
                 };
                 h.push(Entry::Document(Box::new(before)));
                 set_component(world, (!next.is_empty()).then_some(next));
-                write_source(world, code);
+                if world
+                    .get_resource::<boards::Boards>()
+                    .is_some_and(|b| b.kind.is_some())
+                {
+                    sync_source(world)
+                } else {
+                    write_source(world, code);
+                }
             }
             Undo | Redo => travel(world, h, matches!(self, Redo)),
             Move { id, from, to } => {
                 if from == to {
                     return;
                 }
-                if container::move_to(world, &id, to).is_some() {
+                if world
+                    .get_resource::<boards::Boards>()
+                    .is_some_and(|b| b.kind.is_some())
+                {
+                    if container::move_to(world, &id, from).is_some() {
+                        h.push(Entry::Document(Box::new(CanvasDocument::capture(world))));
+                        container::move_to(world, &id, to);
+                    }
+                } else if container::move_to(world, &id, to).is_some() {
                     h.push(Entry::Move { id, position: from });
                 }
             }
@@ -233,12 +275,27 @@ impl CanvasAction {
                     .preview
                     .take()
                     .unwrap_or_else(|| Box::new(CanvasDocument::capture(world)));
+                let root_config = before.boards.active != 0
+                    && matches!(action, Theme(_) | Engine(_) | ToggleSketch);
                 if !action.edit(world) {
                     return;
                 }
                 world.flush();
                 container::fit(world);
-                sync_source(world);
+                if root_config {
+                    let config = world
+                        .query::<&CanvasVars>()
+                        .iter(world)
+                        .next()
+                        .map(|vars| vars.d2_config.clone())
+                        .unwrap_or_default();
+                    let mut boards = world.resource_mut::<boards::Boards>();
+                    boards.set_render_config(config);
+                    let code = boards.source();
+                    write_source(world, code);
+                } else {
+                    sync_source(world);
+                }
                 if *before != CanvasDocument::capture(world) {
                     h.push(Entry::Document(before));
                 }
@@ -318,7 +375,8 @@ impl CanvasAction {
                 let empty = vars.is_empty();
                 set_component(world, (!empty).then_some(vars));
             }
-            Import(graph) => {
+            Import(mut graph) => {
+                world.insert_resource(graph.boards.take().unwrap_or_default());
                 set_component::<LayoutSettings>(world, None);
                 set_component::<CanvasVars>(world, None);
                 clear_graph(world);
@@ -388,15 +446,23 @@ pub(crate) fn variable_source(
 
 fn sync_source(world: &mut World) {
     let mut dirs = world.query::<&LayoutSettings>();
-    let mut vars = world.query::<&CanvasVars>();
+    let mut vars = world.query::<&CanvasVars>().iter(world).next().cloned();
+    if world
+        .get_resource::<boards::Boards>()
+        .is_some_and(|b| b.active != 0)
+        && let Some(vars) = &mut vars
+    {
+        vars.d2_config.clear();
+    }
     let mut shapes = world.query::<&CanvasShape>();
     let mut arrows = world.query::<&CanvasArrow>();
     let code = build_d2_source_string(
-        &dirs.query(world),
-        &vars.query(world),
-        &shapes.query(world),
-        &arrows.query(world),
+        dirs.iter(world),
+        vars.iter().filter(|v| !v.is_empty()),
+        shapes.iter(world),
+        arrows.iter(world),
     );
+    let code = boards::compose(world, code);
     write_source(world, code);
 }
 fn write_source(world: &mut World, code: String) {

@@ -872,3 +872,233 @@ fn variable_history_and_reference_guard() {
         "# keep\na -> b: \"${server}\""
     );
 }
+
+#[test]
+fn board_history_and_navigation() {
+    use boards::{Boards, Edit::*, Kind::*};
+    let mut w = setup();
+    Import(import::parse("a: A").unwrap()).apply(&mut w);
+    let base = w.resource::<D2SourceState>().code.clone();
+    Board(Add(Steps, "Login".into())).apply(&mut w);
+    AddShape {
+        shape: CanvasShape::new("b".into(), "B".into(), default()),
+        position: Vec2::X,
+    }
+    .apply(&mut w);
+    Board(Add(Steps, "Check".into())).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 2);
+    let code = w.resource::<D2SourceState>().code.clone();
+    assert_eq!(Boards::parse(&code).unwrap().source(), code);
+    Board(Convert(Scenarios)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
+    Board(Convert(Layers)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 0);
+    Board(Select(1)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().single(&w).unwrap().id, "b");
+    Board(Clear).apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, base);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<Boards>().active, 1);
+    assert_eq!(w.resource::<Boards>().kind, Some(Layers));
+    Redo.apply(&mut w);
+    assert_eq!(w.resource::<Boards>().kind, None);
+    Undo.apply(&mut w);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<Boards>().kind, Some(Scenarios));
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+}
+
+#[test]
+fn boards_keep_local_arrows_and_restore_after_import() {
+    use boards::{Boards, Edit::*, Kind::*};
+    let mut w = setup();
+    Import(import::parse("a: A\nb: B").unwrap()).apply(&mut w);
+    Board(Add(Steps, "First".into())).apply(&mut w);
+    let nodes = ["a", "b"].map(|id| ArrowNode {
+        entity: shape(&mut w, id).0,
+        shape_id: id.into(),
+    });
+    Connect(nodes.to_vec()).apply(&mut w);
+    Board(Add(Steps, "Second".into())).apply(&mut w);
+    AddShape {
+        shape: CanvasShape::new("c".into(), "C".into(), default()),
+        position: Vec2::ZERO,
+    }
+    .apply(&mut w);
+    let source = w.resource::<D2SourceState>().code.clone();
+    assert_eq!(source.matches("a -> b").count(), 1);
+    assert_eq!(source.matches("a: ").count(), 1);
+    let mut w = setup();
+    Import(import::parse(&source).unwrap()).apply(&mut w);
+    Board(Select(2)).apply(&mut w);
+    check_arrow(&mut w, &["a", "b"]);
+    Board(Rename("驗證".into())).apply(&mut w);
+    Board(Reorder(1)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), 0);
+    Board(Duplicate("Copy".into())).apply(&mut w);
+    assert_eq!(w.resource::<Boards>().pages.len(), 3);
+    for _ in 0..3 {
+        Board(Remove).apply(&mut w);
+        if w.resource::<Boards>().kind.is_some() {
+            Board(Select(1)).apply(&mut w);
+        }
+    }
+    assert_eq!(w.resource::<Boards>().kind, None);
+}
+
+#[test]
+fn board_source_edits_are_not_overwritten() {
+    use boards::{Boards, Edit::*, Kind::*};
+    let mut w = setup();
+    let base = "# Comment\na: A\n";
+    w.resource_mut::<D2SourceState>().code = base.into();
+    Board(Add(Steps, "One".into())).apply(&mut w);
+    let mut code = w.resource::<D2SourceState>().code.clone();
+    assert_eq!(Boards::parse(&code).unwrap().base_code(), base);
+    code.push_str("\n# user edit");
+    w.resource_mut::<D2SourceState>().code = code.clone();
+    Board(Clear).apply(&mut w);
+    Theme(5).apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+}
+
+#[test]
+fn inherited_deletion_does_not_desync_the_canvas() {
+    use boards::{Edit::*, Kind::*};
+    let mut w = setup();
+    Import(import::parse("a -> b").unwrap()).apply(&mut w);
+    Board(Add(Scenarios, "One".into())).apply(&mut w);
+    let a = shape(&mut w, "a").0;
+    let arrow = w
+        .query_filtered::<Entity, With<CanvasArrow>>()
+        .single(&w)
+        .unwrap();
+    DeleteArrow(arrow).apply(&mut w);
+    DeleteShape(a).apply(&mut w);
+    check_arrow(&mut w, &["a", "b"]);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<boards::Boards>().kind, None);
+}
+
+#[test]
+fn steps_share_canvas_positions_in_both_directions_and_through_history() {
+    use boards::{Edit::*, Kind::*};
+    let mut w = setup();
+    Import(import::parse("a: A").unwrap()).apply(&mut w);
+    Board(Add(Steps, "First".into())).apply(&mut w);
+    let from = Vec2::new(90., 30.);
+    let to = Vec2::new(250., -120.);
+    AddShape {
+        shape: CanvasShape::new("b".into(), "B".into(), default()),
+        position: from,
+    }
+    .apply(&mut w);
+    Board(Add(Steps, "Second".into())).apply(&mut w);
+    let source = w.resource::<D2SourceState>().code.clone();
+    Move {
+        id: "b".into(),
+        from,
+        to,
+    }
+    .apply(&mut w);
+    Board(Select(1)).apply(&mut w);
+    assert_eq!(shape(&mut w, "b").1, to);
+    Undo.apply(&mut w);
+    assert_eq!(shape(&mut w, "b").1, from);
+    Board(Select(1)).apply(&mut w);
+    assert_eq!(shape(&mut w, "b").1, from);
+    Redo.apply(&mut w);
+    Board(Select(2)).apply(&mut w);
+    assert_eq!(shape(&mut w, "b").1, to);
+    let origin = shape(&mut w, "a").1;
+    Move {
+        id: "a".into(),
+        from: origin,
+        to: Vec2::Y,
+    }
+    .apply(&mut w);
+    Board(Select(0)).apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, Vec2::Y);
+    Move {
+        id: "a".into(),
+        from: Vec2::Y,
+        to: Vec2::X,
+    }
+    .apply(&mut w);
+    Board(Select(2)).apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, Vec2::X);
+    assert_eq!(shape(&mut w, "b").1, to);
+    assert_eq!(w.resource::<D2SourceState>().code, source);
+}
+
+#[test]
+fn step_headers_keep_their_origin_color() {
+    use boards::{Boards, Edit::*, Kind::*};
+    let mut w = setup();
+    Import(import::parse("a: A\nsteps: {one: {b: B}; two: {c: C}}").unwrap()).apply(&mut w);
+    Board(Select(2)).apply(&mut w);
+    w.run_system_once(shape::sync_board_colors).unwrap();
+    let mut headers =
+        w.query_filtered::<(&ChildOf, &MeshMaterial2d<ColorMaterial>), With<shape::ShapeHeader>>();
+    let materials = w.resource::<Assets<ColorMaterial>>();
+    assert_eq!(headers.iter(&w).count(), 3);
+    for (parent, mat) in headers.iter(&w) {
+        let id = &w.get::<CanvasShape>(parent.parent()).unwrap().id;
+        let origin = match id.as_str() {
+            "a" => 0,
+            "b" => 1,
+            "c" => 2,
+            _ => unreachable!(),
+        };
+        assert_eq!(materials.get(&mat.0).unwrap().color, Boards::color(origin));
+    }
+    Board(Convert(Scenarios)).apply(&mut w);
+    assert_eq!(w.resource::<Boards>().shape_board("a"), 0);
+    assert_eq!(w.resource::<Boards>().shape_board("c"), 2);
+    Board(Convert(Layers)).apply(&mut w);
+    assert_eq!(w.resource::<Boards>().shape_board("c"), 2);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<Boards>().shape_board("a"), 0);
+}
+
+#[test]
+fn child_toolbar_updates_document_config_without_copying_it_to_boards() {
+    use boards::{Boards, Edit::*, Kind::*};
+    for kind in [Steps, Scenarios, Layers] {
+        let mut w = setup();
+        Import(import::parse("vars: {accent: blue; d2-config: {pad: 20}}\na: A").unwrap())
+            .apply(&mut w);
+        Board(Add(kind, "One".into())).apply(&mut w);
+        Theme(3).apply(&mut w);
+        ToggleSketch.apply(&mut w);
+        Engine(Some(D2LayoutEngine::Elk)).apply(&mut w);
+        AddShape {
+            shape: CanvasShape::new("b".into(), "B".into(), default()),
+            position: Vec2::ZERO,
+        }
+        .apply(&mut w);
+        for i in [0, 1] {
+            Board(Select(i)).apply(&mut w);
+            let vars = w.query::<&CanvasVars>().single(&w).unwrap();
+            assert_eq!(vars.get_d2_config("theme-id"), Some("3"));
+            assert_eq!(vars.get_d2_config("sketch"), Some("true"));
+            assert_eq!(vars.get_d2_config("layout-engine"), Some("elk"));
+            let b = w.resource::<Boards>();
+            assert_eq!(b.source().matches("d2-config:").count(), 1);
+            assert!(b.base_code().contains("pad: 20"));
+            assert!(b.base_code().contains("accent: blue"));
+            assert!(!b.base_code().contains("b: "));
+        }
+        ToggleSketch.apply(&mut w);
+        assert!(!w.resource::<D2SourceState>().code.contains("sketch:"));
+        Undo.apply(&mut w);
+        assert!(w.resource::<Boards>().base_code().contains("sketch: true"));
+        Redo.apply(&mut w);
+        Theme(0).apply(&mut w);
+        Board(Select(0)).apply(&mut w);
+        let code = &w.resource::<D2SourceState>().code;
+        assert!(!code.contains("theme-id:") && !code.contains("sketch:"));
+        assert!(code.contains("b: "));
+    }
+}

@@ -1,15 +1,14 @@
-use bevy::prelude::*;
-
 use crate::canvas::{CanvasArrow, CanvasShape, CanvasVars, LayoutSettings};
 
-pub fn build_d2_source_string(
-    all_layouts: &Query<&LayoutSettings>,
-    all_vars: &Query<&CanvasVars>,
-    all_shapes: &Query<&CanvasShape>,
-    all_arrows: &Query<&CanvasArrow>,
+pub fn build_d2_source_string<'a>(
+    all_layouts: impl Iterator<Item = &'a LayoutSettings>,
+    all_vars: impl Iterator<Item = &'a CanvasVars>,
+    all_shapes: impl Iterator<Item = &'a CanvasShape>,
+    all_arrows: impl Iterator<Item = &'a CanvasArrow>,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
 
+    let all_layouts: Vec<_> = all_layouts.collect();
     let sequence = all_layouts.iter().any(|s| s.sequence());
     for settings in all_layouts {
         lines.push(settings.to_string());
@@ -17,7 +16,7 @@ pub fn build_d2_source_string(
     for vars in all_vars {
         lines.push(vars.to_string());
     }
-    let shapes: Vec<_> = all_shapes.iter().collect();
+    let shapes: Vec<_> = all_shapes.collect();
     let mut paths = std::collections::HashMap::new();
     fn emit<'a>(
         shape: &'a CanvasShape,
@@ -37,7 +36,7 @@ pub fn build_d2_source_string(
             {
                 let mut copy = shape.clone();
                 if let crate::canvas::shape::ShapeKind::Basic(b) = &mut copy.kind {
-                    b.layout = default();
+                    b.layout = Default::default();
                 }
                 copy.to_string()
             }

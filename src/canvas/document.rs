@@ -13,6 +13,7 @@ pub struct CanvasDocument {
     pub vars: Option<CanvasVars>,
     // Keep hand-written D2 intact even when the canvas represents only a subset.
     pub source: String,
+    pub boards: super::action::boards::Boards,
 }
 
 #[derive(Clone, Debug, PartialEq)]

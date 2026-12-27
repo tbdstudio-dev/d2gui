@@ -191,12 +191,18 @@
     window._latestD2Svg = "";
     window._d2RenderVersion = 0;
 
-    window.renderD2Svg = async function (code) {
+    window.renderD2Svg = async function (code, animateInterval = 0) {
       for (let i = 0; i < 50; i++) {
         if (window._d2Instance) break;
         await new Promise((r) => setTimeout(r, 100));
       }
-      // Render the root board by default and respect explicit D2 animation settings.
+      if (animateInterval > 0) {
+        const options = { target: "*", animateInterval };
+        const { diagram, renderOptions } = await window._d2Instance.compile(code, options);
+        const svg = await window._d2Instance.render(diagram, { ...renderOptions, ...options });
+        if (typeof svg === "string" && svg.includes("<svg")) return svg;
+        // Empty compositions can have no renderable frames.
+      }
       const result = await window._d2Instance.compile(code);
       return window._d2Instance.render(result.diagram, result.renderOptions);
     };
@@ -303,12 +309,12 @@
     }
     let generation = 0;
     let _d2DebounceTimer = null;
-    window.requestRenderD2 = function (code) {
+    window.requestRenderD2 = function (code, animateInterval = 0) {
       const request = ++generation;
       clearTimeout(_d2DebounceTimer);
       _d2DebounceTimer = setTimeout(async () => {
         try {
-          const svg = await window.renderD2Svg(code);
+          const svg = await window.renderD2Svg(code, animateInterval);
           if (typeof svg !== "string" || !svg.includes("<svg")) throw new Error("D2 returned no SVG");
           const layers = await blockPreview(svg).catch(err => {
             console.warn("D2 block preview failed", err);

@@ -373,6 +373,15 @@ pub fn spawn_dropdown_option<F>(menu: &mut ChildSpawnerCommands<'_>, label: &str
 where
     F: Fn(&mut Commands) + Send + Sync + 'static,
 {
+    spawn_option_with_swatch(menu, label, None, on_select);
+}
+
+pub(super) fn spawn_option_with_swatch(
+    menu: &mut ChildSpawnerCommands<'_>,
+    label: &str,
+    color: Option<Color>,
+    on_select: impl Fn(&mut Commands) + Send + Sync + 'static,
+) {
     menu.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -384,6 +393,21 @@ where
         BackgroundColor(Color::NONE),
     ))
     .with_children(|row| {
+        if let Some(color) = color {
+            row.spawn((
+                Node {
+                    width: px(11),
+                    height: px(11),
+                    flex_shrink: 0.,
+                    align_self: AlignSelf::Center,
+                    margin: UiRect::right(px(7)),
+                    border_radius: BorderRadius::all(px(3)),
+                    ..default()
+                },
+                BackgroundColor(color),
+                Pickable::IGNORE,
+            ));
+        }
         row.spawn((
             Text::new(label),
             TextFont {

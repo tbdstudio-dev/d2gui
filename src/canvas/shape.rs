@@ -9,7 +9,7 @@ mod class;
 mod sql_table;
 mod style;
 mod text;
-use super::CanvasToolMode;
+use super::{CanvasToolMode, action::boards::Boards};
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
 pub use basic::{BASIC_KINDS, BasicShape, BasicShapeKind};
@@ -146,6 +146,42 @@ impl Dimensions {
 #[derive(Component)]
 pub struct ShapeTitleText;
 
+#[derive(Component)]
+pub(super) struct ShapeHeader;
+
+pub(super) fn sync_board_colors(
+    boards: Res<Boards>,
+    shapes: Query<&CanvasShape>,
+    mut headers: Query<(
+        &ChildOf,
+        &mut MeshMaterial2d<ColorMaterial>,
+        Ref<ShapeHeader>,
+    )>,
+    assets: Res<ShapeAssets>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut colors: Local<std::collections::HashMap<usize, Handle<ColorMaterial>>>,
+) {
+    for (parent, mut material, header) in &mut headers {
+        if !boards.is_changed() && !header.is_added() {
+            continue;
+        }
+        let Ok(shape) = shapes.get(parent.parent()) else {
+            continue;
+        };
+        let index = boards.shape_board(&shape.id);
+        let handle = if index == 0 {
+            &assets.header_mat
+        } else {
+            colors
+                .entry(index)
+                .or_insert_with(|| materials.add(ColorMaterial::from_color(Boards::color(index))))
+        };
+        if material.0 != *handle {
+            material.0 = handle.clone();
+        }
+    }
+}
+
 #[derive(Resource, Clone)]
 pub struct ShapeAssets {
     pub unit_rect: Handle<Mesh>,
@@ -161,7 +197,7 @@ pub fn setup_shape_assets(
 ) {
     commands.insert_resource(ShapeAssets {
         unit_rect: meshes.add(Rectangle::new(1.0, 1.0)),
-        header_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.28, 0.56, 0.90))),
+        header_mat: materials.add(ColorMaterial::from_color(Boards::color(0))),
         body_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.14, 0.17, 0.23))),
         border_mat: materials.add(ColorMaterial::from_color(Color::srgb(0.32, 0.38, 0.48))),
     });
@@ -408,6 +444,7 @@ fn spawn_visuals(world: &mut World, ent: Entity) {
 
         parent.spawn((
             Mesh2d(unit_rect.clone()),
+            ShapeHeader,
             MeshMaterial2d(header_mat),
             Transform::from_xyz(0.0, header_y, 0.1).with_scale(Vec3::new(size.x, header_h, 1.0)),
             Pickable::IGNORE,

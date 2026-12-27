@@ -15,7 +15,7 @@ mod d2_bridge {
     #[wasm_bindgen]
     extern "C" {
         #[wasm_bindgen(js_name = requestRenderD2)]
-        pub fn request_render_d2(code: &str);
+        pub fn request_render_d2(code: &str, animate_interval: u32);
 
         #[wasm_bindgen(js_name = getD2RenderVersion)]
         pub fn get_d2_render_version() -> u32;
@@ -44,8 +44,12 @@ fn trigger_d2_compile_on_edit(source: Res<D2SourceState>) {
     if !source.is_changed() {
         return;
     }
+    // D2 needs the entire board tree and root config for animated SVGs.
     #[cfg(target_arch = "wasm32")]
-    d2_bridge::request_render_d2(&source.code);
+    d2_bridge::request_render_d2(
+        &source.code,
+        crate::canvas::import::animation_interval(&source.code),
+    );
 }
 
 /// 2. 輪詢 JS 編譯版本號：只要 JS 算完新版 SVG，就重繪 2D SVG 視窗
@@ -73,6 +77,7 @@ fn poll_d2_svg_result(
         *last_version = current_ver;
 
         let error = d2_bridge::read_error();
+        let original = d2_bridge::read_latest_d2_svg();
         let result = if error.is_empty() {
             rebuild_d2_svg_stage(
                 &mut commands,
@@ -81,7 +86,7 @@ fn poll_d2_svg_result(
                 slot_node,
                 &children_q,
                 &icon_channel,
-                &d2_bridge::read_latest_d2_svg(),
+                &original,
                 &d2_bridge::read_preview(),
                 d2_bridge::read_overlay(),
             )
@@ -89,14 +94,15 @@ fn poll_d2_svg_result(
             Err(error)
         };
         for mut visibility in &mut download {
-            *visibility = if result.is_ok() {
+            *visibility = if !original.is_empty() {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
             };
         }
         if let Err(error) = result {
-            slot.latest_svg.clear();
+            // The browser may still display D2's SVG when VUT cannot parse it.
+            slot.latest_svg = original;
             commands
                 .entity(stage_entity)
                 .despawn_children()

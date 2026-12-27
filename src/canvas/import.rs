@@ -11,8 +11,9 @@ use bevy::prelude::*;
 
 #[derive(Default)]
 pub(crate) struct ParsedGraph {
+    pub(super) boards: Option<super::action::boards::Boards>,
     settings: super::LayoutSettings,
-    vars: CanvasVars,
+    pub(super) vars: CanvasVars,
     shapes: Vec<CanvasShape>,
     arrows: Vec<ArrowData>,
 }
@@ -75,7 +76,7 @@ fn unindent(body: &str) -> String {
 }
 
 // Split at one nesting level, keeping quoted types and constraint blocks intact.
-fn statements(text: &str) -> Vec<String> {
+pub(super) fn statements(text: &str) -> Vec<String> {
     let mut result = Vec::new();
     let mut current = String::new();
     let mut depth = 0usize;
@@ -144,7 +145,7 @@ fn value(raw: &str) -> String {
     serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_owned())
 }
 
-fn block(rhs: &str) -> (&str, &str) {
+pub(super) fn block(rhs: &str) -> (&str, &str) {
     if let Some(inner) = rhs.trim_end().strip_suffix('}')
         && let Some(open) = inner
             .char_indices()
@@ -194,6 +195,65 @@ fn read_vars(vars: &mut CanvasVars, head: &str, rhs: &str) -> bool {
         }
     }
     true
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn animation_interval(code: &str) -> u32 {
+    let mut vars = CanvasVars::default();
+    let mut sequence = false;
+    for line in statements(code) {
+        let Some((key, rhs)) = line.split_once(':') else {
+            continue;
+        };
+        if matches!(key.trim(), "steps" | "scenarios") && !block(rhs).1.trim().is_empty() {
+            sequence = true;
+        }
+        read_vars(&mut vars, key.trim(), rhs);
+    }
+    if !sequence {
+        return 0;
+    }
+    let Some(value) = vars.get_d2_config("animate-interval") else {
+        return 1200;
+    };
+    let value = value.trim_matches('"');
+    if let Some(ms) = value.strip_suffix("ms") {
+        ms.parse().unwrap_or(0)
+    } else if let Some(seconds) = value.strip_suffix('s') {
+        seconds
+            .parse::<f64>()
+            .map(|s| (s * 1000.).round() as u32)
+            .unwrap_or(0)
+    } else {
+        value.parse().unwrap_or(0)
+    }
+}
+
+#[test]
+fn animation_targets_only_sequences_and_honors_explicit_timing() {
+    for code in [
+        "a -> b",
+        "steps: {}",
+        "layers: {sample: {a -> b}}",
+        "a: \"steps: {x}\"",
+        "# steps: {x}
+a: A",
+    ] {
+        assert_eq!(animation_interval(code), 0);
+    }
+    let steps = "a -> b
+steps: {first: {b -> c}}";
+    assert_eq!(animation_interval(steps), 1200);
+    assert_eq!(animation_interval("scenarios: {error: {a -> b}}"), 1200);
+    for (value, expected) in [("0", 0), ("1500", 1500), ("800ms", 800), ("1.5s", 1500)] {
+        assert_eq!(
+            animation_interval(&format!(
+                "vars: {{d2-config: {{animate-interval: {value}}}}}
+{steps}"
+            )),
+            expected
+        );
+    }
 }
 
 pub(crate) fn source_vars(code: &str) -> Option<CanvasVars> {
@@ -541,10 +601,71 @@ impl Parser {
     }
 }
 pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
-    let mut parser = Parser::default();
-    parser.scope("", d2_code)?;
-    let graph = parser.graph;
+    if let Some(boards) = super::action::boards::Boards::parse(d2_code) {
+        let mut graph = parse_page(boards.base_code())?;
+        graph.boards = Some(boards);
+        return Some(graph);
+    }
+    let graph = parse_page(d2_code)?;
     (!graph.shapes.is_empty()).then_some(graph)
+}
+// Resolve inherited IDs with the same path and collision rules as the canvas.
+pub(super) fn parse_parents<'a>(
+    pages: impl Iterator<Item = &'a str>,
+) -> Option<(Vec<String>, std::collections::HashMap<String, usize>)> {
+    let mut parser = Parser::default();
+    let mut origins = std::collections::HashMap::new();
+    for (index, source) in pages.enumerate() {
+        let start = parser.graph.shapes.len();
+        parser.scope("", source)?;
+        for shape in &parser.graph.shapes[start..] {
+            origins.insert(shape.id.clone(), index);
+        }
+    }
+    // Render settings belong to the document, not the inherited shape delta.
+    parser.graph.vars.d2_config.clear();
+    Some((parser.graph.statements(), origins))
+}
+
+pub(super) fn parse_page(code: &str) -> Option<ParsedGraph> {
+    let mut parser = Parser::default();
+    parser.scope("", code)?;
+    Some(parser.graph)
+}
+impl ParsedGraph {
+    pub(super) fn contains_shape(&self, id: &str) -> bool {
+        self.shapes.iter().any(|s| s.id == id)
+    }
+    pub(super) fn contains_arrow(&self, arrow: &CanvasArrow) -> bool {
+        self.arrows.contains(&ArrowData::from(arrow))
+    }
+    pub(super) fn statements(&self) -> Vec<String> {
+        let arrows = self
+            .arrows
+            .iter()
+            .map(|a| CanvasArrow {
+                nodes: a
+                    .shape_ids
+                    .iter()
+                    .map(|id| ArrowNode {
+                        entity: Entity::PLACEHOLDER,
+                        shape_id: id.clone(),
+                    })
+                    .collect(),
+                label: a.label.clone(),
+                direction: a.direction,
+                style: a.style.clone(),
+            })
+            .collect::<Vec<_>>();
+        statements(
+            &crate::windows::d2_source_code::graph_to_code::build_d2_source_string(
+                self.settings.explicit().iter(),
+                (!self.vars.is_empty()).then_some(&self.vars).into_iter(),
+                self.shapes.iter(),
+                arrows.iter(),
+            ),
+        )
+    }
 }
 
 pub(crate) fn spawn_import(
@@ -557,7 +678,11 @@ pub(crate) fn spawn_import(
         vars,
         mut shapes,
         arrows: parsed_arrows,
+        boards,
     } = graph;
+    if let Some(b) = boards {
+        commands.insert_resource(b);
+    }
     if !vars.is_empty() {
         commands.spawn(vars);
     }

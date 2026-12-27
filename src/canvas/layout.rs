@@ -1,7 +1,10 @@
 //! Browser-only canvas coordinates, independent of D2 text and SVG layout.
 use super::{
     CanvasShape,
-    action::{DragState, History},
+    action::{
+        DragState, History,
+        boards::{Boards, Kind},
+    },
 };
 use bevy::prelude::*;
 use std::collections::BTreeMap;
@@ -31,7 +34,11 @@ impl Layout {
     }
 }
 
-pub(super) fn restore(mut commands: Commands, mut shapes: Query<(&CanvasShape, &mut Transform)>) {
+pub(super) fn restore(
+    mut commands: Commands,
+    mut boards: ResMut<Boards>,
+    mut shapes: Query<(&CanvasShape, &mut Transform)>,
+) {
     #[cfg(target_arch = "wasm32")]
     let saved = web_sys::window()
         .and_then(|w| w.local_storage().ok().flatten())
@@ -41,12 +48,21 @@ pub(super) fn restore(mut commands: Commands, mut shapes: Query<(&CanvasShape, &
 
     let layout = saved.as_deref().map(Layout::decode).unwrap_or_default();
     layout.apply(&mut shapes);
+    if boards.kind == Some(Kind::Steps) {
+        boards
+            .step_positions
+            .extend(layout.0.iter().filter_map(|(id, xyz)| {
+                let pos = Vec3::from_array(*xyz);
+                pos.is_finite().then(|| (id.clone(), pos))
+            }));
+    }
     commands.insert_resource(layout);
     commands.queue(super::container::fit);
 }
 
 pub(super) fn save(
     history: Res<History>,
+    boards: Res<Boards>,
     drag: Res<DragState>,
     shapes: Query<(&CanvasShape, &Transform)>,
     mut layout: ResMut<Layout>,
@@ -55,10 +71,17 @@ pub(super) fn save(
     if layout.is_added() || !history.is_changed() || history.is_previewing() || drag.0.is_some() {
         return;
     }
-    let positions: Positions = shapes
+    let mut positions: Positions = shapes
         .iter()
         .map(|(s, t)| (s.id.clone(), t.translation.to_array()))
         .collect();
+    if boards.kind == Some(Kind::Steps) && boards.active < boards.pages.len() {
+        for (id, pos) in &boards.step_positions {
+            positions
+                .entry(id.clone())
+                .or_insert_with(|| pos.to_array());
+        }
+    }
     if layout.0 == positions {
         return;
     }
@@ -98,6 +121,40 @@ mod tests {
         w.run_system_once(setup_arrow_assets).unwrap();
         CanvasAction::Import(import::parse("a: A").unwrap()).apply(&mut w);
         w
+    }
+
+    #[test]
+    fn earlier_steps_keep_later_shapes_in_saved_layout() {
+        use crate::canvas::action::boards::Edit;
+        let mut w = scene();
+        w.init_resource::<Layout>();
+        let mut last = Schedule::default();
+        last.add_systems(save);
+        last.run(&mut w);
+        CanvasAction::Import(
+            import::parse("a: A\nsteps: {first: {b: B}; second: {c: C}}").unwrap(),
+        )
+        .apply(&mut w);
+        CanvasAction::Board(Edit::Select(2)).apply(&mut w);
+        let from = w
+            .query::<(&CanvasShape, &Transform)>()
+            .iter(&w)
+            .find(|(s, _)| s.id == "c")
+            .unwrap()
+            .1
+            .translation
+            .truncate();
+        let to = Vec2::new(220., -75.);
+        CanvasAction::Move {
+            id: "c".into(),
+            from,
+            to,
+        }
+        .apply(&mut w);
+        CanvasAction::Board(Edit::Select(0)).apply(&mut w);
+        last.run(&mut w);
+        let saved = &w.resource::<Layout>().0;
+        assert_eq!(Vec3::from_array(saved["c"]).truncate(), to);
     }
 
     #[test]

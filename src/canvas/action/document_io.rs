@@ -6,6 +6,10 @@ use crate::canvas::document::{ArrowData, ShapeData};
 impl CanvasDocument {
     pub(in crate::canvas) fn capture(world: &mut World) -> Self {
         Self {
+            boards: world
+                .get_resource::<boards::Boards>()
+                .cloned()
+                .unwrap_or_default(),
             shapes: world
                 .query::<(&CanvasShape, &Transform)>()
                 .iter(world)
@@ -26,6 +30,7 @@ impl CanvasDocument {
     }
 
     pub(super) fn restore(self, world: &mut World) {
+        world.insert_resource(self.boards);
         clear_graph(world);
         set_component(world, self.layout);
         set_component(world, self.vars);

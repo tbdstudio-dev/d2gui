@@ -1,3 +1,5 @@
+mod boards;
+use boards::BoardWindow;
 pub(crate) mod color;
 pub mod dropdown;
 pub(crate) mod hand;
@@ -25,6 +27,7 @@ impl Plugin for WorkspaceUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             dropdown::DropdownPlugin,
+            boards::BoardPlugin,
             hand::HandPlugin,
             AboutPlugin,
             ToolbarPlugin,
@@ -104,16 +107,10 @@ fn spawn_top_bar(root: &mut ChildSpawnerCommands) {
             ..default()
         })
         .with_children(|right| {
-            right.spawn((
-                Text::new("Drag shapes on canvas ·"),
-                TextFont {
-                    font_size: FontSize::Px(13.0),
-                    ..default()
-                },
-                ThemedStyle::text(TextRole::Caption, vut::InkRole::OnSurfaceMuted),
-            ));
+            boards::spawn_status(right);
 
             spawn_toggle_btn(right, "Toolbar", WindowToggle::Toolbar);
+            spawn_toggle_btn(right, "Board Types", WindowToggle::Boards);
             spawn_toggle_btn(right, "2D SVG", WindowToggle::D2Svg);
             spawn_toggle_btn(right, "D2 Code", WindowToggle::D2Source);
             spawn_toggle_btn(right, "About", WindowToggle::About);
@@ -124,6 +121,7 @@ fn spawn_top_bar(root: &mut ChildSpawnerCommands) {
 #[derive(Component, Clone, Copy)]
 enum WindowToggle {
     Toolbar,
+    Boards,
     D2Svg,
     D2Source,
     About,
@@ -137,6 +135,7 @@ fn close_workspace_windows(
         (),
         Or<(
             With<ToolbarWindow>,
+            With<BoardWindow>,
             With<D2SvgWindow>,
             With<D2SourceWindow>,
             With<AboutWindow>,
@@ -162,6 +161,7 @@ fn toggle_colors(open: bool) -> (BackgroundColor, BorderColor) {
 
 fn sync_window_toggles(
     toolbar: Query<(), With<ToolbarWindow>>,
+    boards: Query<(), With<BoardWindow>>,
     svg: Query<(), With<D2SvgWindow>>,
     source: Query<(), With<D2SourceWindow>>,
     about: Query<(), With<AboutWindow>>,
@@ -169,6 +169,7 @@ fn sync_window_toggles(
 ) {
     for (toggle, mut bg, mut border) in &mut buttons {
         let open = match toggle {
+            WindowToggle::Boards => !boards.is_empty(),
             WindowToggle::Toolbar => !toolbar.is_empty(),
             WindowToggle::D2Svg => !svg.is_empty(),
             WindowToggle::D2Source => !source.is_empty(),
@@ -204,6 +205,7 @@ fn spawn_toggle_btn(parent: &mut ChildSpawnerCommands, label: &str, toggle: Wind
         })
         .observe(
             move |_click: On<PointerClick>, mut commands: Commands| match toggle {
+                WindowToggle::Boards => commands.trigger(boards::Toggle),
                 WindowToggle::Toolbar => commands.trigger(ToggleToolbarWindow),
                 WindowToggle::D2Svg => commands.trigger(ToggleD2SvgWindow),
                 WindowToggle::D2Source => commands.trigger(ToggleD2SourceWindow),
