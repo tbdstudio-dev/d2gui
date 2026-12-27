@@ -185,11 +185,14 @@ fn drag_events_commit_once_and_shortcuts_restore_position() {
     keys.press(KeyCode::SuperLeft);
     keys.press(KeyCode::KeyZ);
     w.insert_resource(keys);
-    w.run_system_once(shortcuts).unwrap();
+    w.add_observer(on_history_keyboard);
+    w.run_system_once(crate::keyboard::dispatch_keyboard)
+        .unwrap();
     assert_eq!(shape(&mut w, "a").1, from);
     w.resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::ShiftLeft);
-    w.run_system_once(shortcuts).unwrap();
+    w.run_system_once(crate::keyboard::dispatch_keyboard)
+        .unwrap();
     assert_eq!(shape(&mut w, "a").1, to);
 }
 
@@ -751,7 +754,9 @@ fn escape_closes_delete_picker_without_deleting_edges() {
     let panel = w
         .spawn((arrow::DeletePicker, crate::windows::BlockingModal))
         .id();
-    w.run_system_once(finish_tool).unwrap();
+    w.add_observer(crate::canvas::on_canvas_cancel);
+    w.run_system_once(crate::keyboard::dispatch_keyboard)
+        .unwrap();
     assert!(w.get_entity(panel).is_err());
     assert_eq!(
         *w.resource::<CanvasToolMode>(),

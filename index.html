@@ -144,15 +144,39 @@
         if (anchor) return backward ? selectionEnd : selectionStart;
         return backward ? selectionStart : selectionEnd;
       };
+      let allowEnter = false;
+      let pendingImeAction = "";
+      window.takeImeAction = function () {
+        const action = pendingImeAction;
+        pendingImeAction = "";
+        return action;
+      };
+      window.blurImeInput = function () {
+        imeEl?.blur();
+        document.querySelector("canvas")?.focus();
+      };
       imeEl.addEventListener("keydown", (event) => {
-        if (!event.isComposing && event.code === "KeyA" &&
+        if (event.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          pendingImeAction = "cancel";
+          window.blurImeInput();
+          return;
+        }
+        if ((event.key === "Enter" || event.code === "NumpadEnter") &&
+            (!allowEnter || event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          pendingImeAction = "confirm";
+          window.blurImeInput();
+          return;
+        }
+        if (event.code === "KeyA" &&
             (event.altKey || event.ctrlKey || event.metaKey) && !event.shiftKey &&
             !(event.ctrlKey && event.altKey && event.getModifierState("AltGraph"))) {
           event.preventDefault();
           imeEl.select();
         }
       });
-      let allowEnter = false;
       imeEl.addEventListener("beforeinput", (event) => {
         if (!allowEnter && !event.isComposing &&
             (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph")) {

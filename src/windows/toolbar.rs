@@ -66,6 +66,7 @@ impl Plugin for ToolbarPlugin {
                 ),
             )
             .add_observer(on_toggle_toolbar_window)
+            .add_observer(on_toolbar_keyboard)
             .add_observer(
                 |_: On<DropdownOpened>,
                  mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>| {
@@ -149,15 +150,20 @@ pub fn spawn_toolbar_window(
             })
             .with_children(|row| {
                 tool_group(row, "File", |row| {
-                    spawn_icon_tool_button(row, env, icon!("file-input"), "Import D2 Source Code")
-                        .observe(on_import_d2_click);
+                    spawn_icon_tool_button(
+                        row,
+                        env,
+                        icon!("file-input"),
+                        "Import D2 Source Code (I)",
+                    )
+                    .observe(on_import_d2_click);
                 });
                 tool_group(row, "Mode", |row| {
                     spawn_icon_tool_button(
                         row,
                         env,
                         icon!("workflow"),
-                        "Connect Shapes (Click in sequence, Esc / Right-Click to finish)",
+                        "Connect Shapes (C) — Click in sequence, Esc / Right-Click to finish",
                     )
                     .insert(ConnectToolBtn)
                     .observe(on_tool_click);
@@ -166,13 +172,13 @@ pub fn spawn_toolbar_window(
                         row,
                         env,
                         icon!("trash-2"),
-                        "Delete shapes, connections or variable cards (Esc to exit)",
+                        "Delete shapes, connections or variable cards (D / Esc to exit)",
                     )
                     .insert(DeleteToolBtn)
                     .observe(on_tool_click);
                 });
                 tool_group(row, "Edit", |row| {
-                    spawn_icon_tool_button(row, env, icon!("square-plus"), "Add Shape")
+                    spawn_icon_tool_button(row, env, icon!("square-plus"), "Add Shape (A)")
                         .observe(on_add_shape_click);
 
                     for (label, tip, redo) in [
@@ -333,6 +339,138 @@ fn on_tool_click(
         (true, _) => CanvasToolMode::Delete,
         (false, _) => CanvasToolMode::ConnectArrow(Vec::new()),
     };
+}
+
+fn on_toolbar_keyboard(
+    ev: On<crate::keyboard::Keyboard>,
+    mut commands: Commands,
+    ui_root: Res<UiRootEntity>,
+    mut mode: ResMut<CanvasToolMode>,
+    mut draft: ResMut<AddShapeDraft>,
+    counter: Res<ShapeSpawnCounter>,
+    root_layout: Query<&crate::canvas::LayoutSettings>,
+    vars_q: Query<&crate::canvas::CanvasVars>,
+    existing_add: Query<(), With<AddShapeModalOverlay>>,
+    existing_import: Query<(), With<ImportD2ModalOverlay>>,
+    mut tip_q: Query<&mut Visibility, With<GlobalTooltipBubble>>,
+    mut portal_q: Query<(&mut Node, &DropdownPortal)>,
+) {
+    use crate::canvas::{D2Direction, D2Layout, D2LayoutEngine, LayoutSettings, action::CanvasAction};
+    use crate::keyboard::Keyboard;
+
+    match *ev.event() {
+        Keyboard::ImportD2 => {
+            hide_global_tooltip(&mut tip_q);
+            close_all_dropdowns(&mut portal_q, None);
+            if existing_import.is_empty() {
+                spawn_import_d2_modal(&mut commands, ui_root.0);
+            }
+        }
+        Keyboard::ConnectMode => {
+            hide_global_tooltip(&mut tip_q);
+            close_all_dropdowns(&mut portal_q, None);
+            *mode = if matches!(*mode, CanvasToolMode::ConnectArrow(_)) {
+                CanvasToolMode::SelectAndDrag
+            } else {
+                CanvasToolMode::ConnectArrow(Vec::new())
+            };
+        }
+        Keyboard::DeleteMode => {
+            hide_global_tooltip(&mut tip_q);
+            close_all_dropdowns(&mut portal_q, None);
+            *mode = if *mode == CanvasToolMode::Delete {
+                CanvasToolMode::SelectAndDrag
+            } else {
+                CanvasToolMode::Delete
+            };
+        }
+        Keyboard::AddShape => {
+            hide_global_tooltip(&mut tip_q);
+            close_all_dropdowns(&mut portal_q, None);
+            if existing_add.is_empty() {
+                draft.kind = "rectangle";
+                spawn_add_shape_modal(
+                    &mut commands,
+                    ui_root.0,
+                    format!("Shape {}", counter.0 + 1),
+                    &draft,
+                );
+            }
+        }
+        Keyboard::CycleLayout => {
+            let mut settings = root_layout.single().copied().unwrap_or_default();
+            let options = [
+                None,
+                Some(D2Layout::Hierarchical),
+                Some(D2Layout::Grid),
+                Some(D2Layout::Sequence),
+            ];
+            let idx = options
+                .iter()
+                .position(|&o| o == settings.layout)
+                .unwrap_or(0);
+            settings.layout = options[(idx + 1) % options.len()];
+            commands.queue(CanvasAction::Layout(settings));
+        }
+        Keyboard::CycleDirection => {
+            let mut settings = root_layout.single().copied().unwrap_or_default();
+            if settings.sequence() {
+                return;
+            }
+            let options = [
+                None,
+                Some(D2Direction::Down),
+                Some(D2Direction::Right),
+                Some(D2Direction::Up),
+                Some(D2Direction::Left),
+            ];
+            let idx = options
+                .iter()
+                .position(|&o| o == settings.direction)
+                .unwrap_or(0);
+            settings.direction = options[(idx + 1) % options.len()];
+            commands.queue(CanvasAction::Layout(LayoutSettings { ..settings }));
+        }
+        Keyboard::CycleEngine => {
+            let current = vars_q
+                .iter()
+                .next()
+                .and_then(|v| v.get_d2_config("layout-engine"));
+            let options = [
+                None,
+                Some(D2LayoutEngine::Dagre),
+                Some(D2LayoutEngine::Elk),
+                Some(D2LayoutEngine::Tala),
+            ];
+            let idx = options
+                .iter()
+                .position(|o| o.map(D2LayoutEngine::as_d2) == current)
+                .unwrap_or(0);
+            commands.queue(CanvasAction::Engine(options[(idx + 1) % options.len()]));
+        }
+        Keyboard::ToggleSketch => {
+            hide_global_tooltip(&mut tip_q);
+            close_all_dropdowns(&mut portal_q, None);
+            commands.queue(CanvasAction::ToggleSketch);
+        }
+        Keyboard::CycleTheme { reverse } => {
+            let current = vars_q
+                .iter()
+                .next()
+                .and_then(|v| v.get_d2_config("theme").or_else(|| v.get_d2_config("theme-id")))
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(0);
+            let themes = crate::canvas::vars::D2_THEMES;
+            let idx = themes.iter().position(|t| t.id == current).unwrap_or(0);
+            let next = if reverse {
+                (idx + themes.len() - 1) % themes.len()
+            } else {
+                (idx + 1) % themes.len()
+            };
+            commands.queue(CanvasAction::Theme(themes[next].id));
+        }
+        _ => {}
+    }
 }
 
 fn move_tool_cursor(

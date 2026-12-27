@@ -19,6 +19,7 @@ pub(super) struct HandPlugin;
 impl Plugin for HandPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Hand>()
+            .add_observer(on_editor_keyboard)
             .add_systems(
                 Update,
                 (rebuild, position_cards, card_actions, editor).chain(),
@@ -293,6 +294,21 @@ fn position_cards(
     }
 }
 
+fn on_editor_keyboard(
+    ev: On<crate::keyboard::Keyboard>,
+    editors: Query<(), With<Editor>>,
+    mut hand: ResMut<Hand>,
+) {
+    if editors.is_empty() {
+        return;
+    }
+    match *ev.event() {
+        crate::keyboard::Keyboard::Cancel => hand.action = Some(Action::Cancel),
+        crate::keyboard::Keyboard::Confirm => hand.action = Some(Action::Save),
+        _ => {}
+    }
+}
+
 fn editor(
     mut commands: Commands,
     root: Res<UiRootEntity>,
@@ -303,7 +319,6 @@ fn editor(
     modal: crate::windows::ActiveModalGuard,
     inputs: Query<&ImeInputBox>,
     mut texts: Query<&mut Text>,
-    keys: Res<ButtonInput<KeyCode>>,
 ) {
     if let Some(item) = hand.open.take()
         && !modal.is_any_open()
@@ -399,13 +414,9 @@ fn editor(
     let Ok((e, fields)) = editors.single() else {
         return;
     };
-    let requested = hand.action.take();
-    let action = if keys.just_pressed(KeyCode::Escape) {
-        Some(Action::Cancel)
-    } else {
-        requested
+    let Some(action) = hand.action.take() else {
+        return;
     };
-    let Some(action) = action else { return };
     let edit = match action {
         Action::Cancel => {
             commands.entity(e).despawn();

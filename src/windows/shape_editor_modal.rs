@@ -63,6 +63,24 @@ impl Plugin for ShapeEditorPlugin {
         app.add_observer(on_open_shape_editor)
             .add_observer(on_save_shape_editor)
             .add_observer(on_cancel_shape_editor)
+            .add_observer(
+                |ev: On<crate::keyboard::Keyboard>,
+                 modal: Query<(), With<ShapeEditorWindow>>,
+                 mut commands: Commands| {
+                    if modal.is_empty() {
+                        return;
+                    }
+                    match *ev.event() {
+                        crate::keyboard::Keyboard::Cancel => {
+                            commands.trigger(CancelShapeEditorEvent)
+                        }
+                        crate::keyboard::Keyboard::Confirm => {
+                            commands.trigger(SaveShapeEditorEvent)
+                        }
+                        _ => {}
+                    }
+                },
+            )
             .add_observer(on_delete_shape_editor)
             .add_systems(
                 Update,

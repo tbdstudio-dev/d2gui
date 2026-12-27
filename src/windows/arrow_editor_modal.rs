@@ -10,8 +10,7 @@ use crate::ui::dropdown::{DropdownPortal, close_all_dropdowns};
 use crate::windows::{BlockingModal, safe_despawn};
 
 use systems::{
-    block_enter_when_arrow_editor_open, enforce_single_line_arrow_label, scroll_arrow_editor_body,
-    sync_editor_to_canvas_arrow,
+    enforce_single_line_arrow_label, scroll_arrow_editor_body, sync_editor_to_canvas_arrow,
 };
 use ui::on_open_arrow_editor;
 
@@ -52,7 +51,24 @@ impl Plugin for ArrowEditorPlugin {
             .add_observer(on_save_arrow_editor)
             .add_observer(on_cancel_arrow_editor)
             .add_observer(on_delete_arrow_editor)
-            .add_systems(PreUpdate, block_enter_when_arrow_editor_open)
+            .add_observer(
+                |ev: On<crate::keyboard::Keyboard>,
+                 modal: Query<(), With<ArrowEditorWindow>>,
+                 mut commands: Commands| {
+                    if modal.is_empty() {
+                        return;
+                    }
+                    match *ev.event() {
+                        crate::keyboard::Keyboard::Cancel => {
+                            commands.trigger(CancelArrowEditorEvent)
+                        }
+                        crate::keyboard::Keyboard::Confirm => {
+                            commands.trigger(SaveArrowEditorEvent)
+                        }
+                        _ => {}
+                    }
+                },
+            )
             .add_systems(
                 Update,
                 (

@@ -8,18 +8,6 @@ use super::{ArrowEditorField, ArrowEditorScrollBody, ArrowEditorWindow};
 use crate::canvas::CanvasArrow;
 use crate::ime_input::ImeInputBox;
 
-pub(super) fn block_enter_when_arrow_editor_open(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    win_q: Query<(), With<ArrowEditorWindow>>,
-) {
-    if !win_q.is_empty() {
-        keys.clear_just_pressed(KeyCode::Enter);
-        keys.clear_just_pressed(KeyCode::NumpadEnter);
-        keys.release(KeyCode::Enter);
-        keys.release(KeyCode::NumpadEnter);
-    }
-}
-
 pub(super) fn enforce_single_line_arrow_label(
     mut q: Query<(Entity, &ArrowEditorField, &mut ImeInputBox)>,
     children_q: Query<&Children>,

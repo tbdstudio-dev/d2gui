@@ -22,13 +22,14 @@ impl Plugin for BoardPlugin {
         app.add_observer(toggle)
             .add_observer(open_dialog)
             .add_observer(finish)
+            .add_observer(dialog_keys)
             .add_systems(Startup, |mut commands: Commands| commands.trigger(Toggle))
             .add_systems(
                 PostUpdate,
                 crate::windows::d2_svg::resolve_window_position::<BoardWindow>
                     .after(bevy::ui::UiSystems::Layout),
             )
-            .add_systems(Update, (refresh, dialog_keys, update_status));
+            .add_systems(Update, (refresh, update_status));
     }
 }
 #[derive(Component)]
@@ -492,14 +493,18 @@ fn open_dialog(
         });
     });
 }
-fn dialog_keys(keys: Res<ButtonInput<KeyCode>>, popup: Query<(), With<Popup>>, mut cmd: Commands) {
+fn dialog_keys(
+    ev: On<crate::keyboard::Keyboard>,
+    popup: Query<(), With<Popup>>,
+    mut cmd: Commands,
+) {
     if popup.is_empty() {
         return;
     }
-    if keys.just_pressed(KeyCode::Escape) {
-        cmd.trigger(Finish(false))
-    } else if keys.just_pressed(KeyCode::Enter) {
-        cmd.trigger(Finish(true))
+    match *ev.event() {
+        crate::keyboard::Keyboard::Cancel => cmd.trigger(Finish(false)),
+        crate::keyboard::Keyboard::Confirm => cmd.trigger(Finish(true)),
+        _ => {}
     }
 }
 fn finish(

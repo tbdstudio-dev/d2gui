@@ -37,7 +37,25 @@ impl Plugin for ImportD2ModalPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_toggle_import_modal)
             .add_observer(on_cancel_import_modal)
-            .add_observer(on_confirm_import);
+            .add_observer(on_confirm_import)
+            .add_observer(
+                |ev: On<crate::keyboard::Keyboard>,
+                 modal: Query<(), With<ImportD2ModalOverlay>>,
+                 mut commands: Commands| {
+                    if modal.is_empty() {
+                        return;
+                    }
+                    match *ev.event() {
+                        crate::keyboard::Keyboard::Cancel => {
+                            commands.trigger(CancelImportD2ModalEvent)
+                        }
+                        crate::keyboard::Keyboard::Confirm => {
+                            commands.trigger(ConfirmImportD2Event)
+                        }
+                        _ => {}
+                    }
+                },
+            );
     }
 }
 

@@ -41,6 +41,7 @@ impl Plugin for CanvasPlugin {
             .init_resource::<CanvasToolMode>()
             .init_resource::<arrow::ArrowRoutes>()
             .init_resource::<arrow::CanvasHover>()
+            .add_observer(on_canvas_cancel)
             .add_systems(
                 Startup,
                 (setup_arrow_assets, setup_shape_assets, spawn_initial_canvas).chain(),
@@ -62,17 +63,37 @@ impl Plugin for CanvasPlugin {
     }
 }
 
+pub(crate) fn on_canvas_cancel(
+    ev: On<crate::keyboard::Keyboard>,
+    commands: Commands,
+    mode: ResMut<CanvasToolMode>,
+    shape_q: Query<&CanvasShape>,
+    pickers: Query<Entity, With<arrow::DeletePicker>>,
+) {
+    if *ev.event() == crate::keyboard::Keyboard::Cancel {
+        exit_tool_mode(commands, mode, shape_q, pickers);
+    }
+}
+
 fn finish_tool(
-    mut commands: Commands,
-    mut mode: ResMut<CanvasToolMode>,
-    keys: Res<ButtonInput<KeyCode>>,
+    commands: Commands,
+    mode: ResMut<CanvasToolMode>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     shape_q: Query<&CanvasShape>,
     pickers: Query<Entity, With<arrow::DeletePicker>>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) && !mouse_buttons.just_pressed(MouseButton::Right) {
+    if !mouse_buttons.just_pressed(MouseButton::Right) {
         return;
     }
+    exit_tool_mode(commands, mode, shape_q, pickers);
+}
+
+fn exit_tool_mode(
+    mut commands: Commands,
+    mut mode: ResMut<CanvasToolMode>,
+    shape_q: Query<&CanvasShape>,
+    pickers: Query<Entity, With<arrow::DeletePicker>>,
+) {
     if *mode == CanvasToolMode::Delete {
         for entity in &pickers {
             commands.entity(entity).despawn();

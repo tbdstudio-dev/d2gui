@@ -58,7 +58,23 @@ pub struct AddShapeModalPlugin;
 impl Plugin for AddShapeModalPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(systems::on_cancel_modal)
-            .add_observer(systems::on_create_shape);
+            .add_observer(systems::on_create_shape)
+            .add_observer(
+                |ev: On<crate::keyboard::Keyboard>,
+                 modal: Query<(), With<AddShapeModalOverlay>>,
+                 mut commands: Commands| {
+                    if modal.is_empty() {
+                        return;
+                    }
+                    match *ev.event() {
+                        crate::keyboard::Keyboard::Cancel => commands.trigger(CancelAddShapeEvent),
+                        crate::keyboard::Keyboard::Confirm => {
+                            commands.trigger(ConfirmAddShapeEvent)
+                        }
+                        _ => {}
+                    }
+                },
+            );
     }
 }
 

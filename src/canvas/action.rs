@@ -4,9 +4,8 @@ use super::arrow::{ArrowHeadAssets, spawn_canvas_arrow};
 use super::document::CanvasDocument;
 use super::*;
 use crate::ime_input::ImeInputBox;
-use crate::windows::{
-    ActiveModalGuard,
-    d2_source_code::{D2SourceCodeTextArea, D2SourceState, graph_to_code::build_d2_source_string},
+use crate::windows::d2_source_code::{
+    D2SourceCodeTextArea, D2SourceState, graph_to_code::build_d2_source_string,
 };
 use std::collections::VecDeque;
 
@@ -16,12 +15,12 @@ impl Plugin for ActionPlugin {
         app.init_resource::<boards::Boards>()
             .init_resource::<History>()
             .init_resource::<DragState>()
-            .add_systems(Update, shortcuts);
+            .add_observer(on_history_keyboard);
     }
 }
 
 #[derive(Resource, Default)]
-pub(super) struct DragState(pub Option<(Entity, Vec2)>);
+pub(crate) struct DragState(pub Option<(Entity, Vec2)>);
 
 pub enum CanvasAction {
     Board(boards::Edit),
@@ -69,27 +68,14 @@ impl History {
     }
 }
 
-fn shortcuts(
-    keys: Res<ButtonInput<KeyCode>>,
-    modal: ActiveModalGuard,
-    inputs: Query<&ImeInputBox>,
-    drag: Res<DragState>,
+pub(super) fn on_history_keyboard(
+    ev: On<crate::keyboard::Keyboard>,
     mut commands: Commands,
 ) {
-    use KeyCode::*;
-    if !keys.any_pressed([ControlLeft, ControlRight, SuperLeft, SuperRight])
-        || modal.is_any_open()
-        || drag.0.is_some()
-        || inputs.iter().any(|b| b.focused)
-    {
-        return;
-    }
-    if keys.just_pressed(KeyY)
-        || (keys.just_pressed(KeyZ) && keys.any_pressed([ShiftLeft, ShiftRight]))
-    {
-        commands.queue(CanvasAction::Redo);
-    } else if keys.just_pressed(KeyZ) {
-        commands.queue(CanvasAction::Undo);
+    match *ev.event() {
+        crate::keyboard::Keyboard::Undo => commands.queue(CanvasAction::Undo),
+        crate::keyboard::Keyboard::Redo => commands.queue(CanvasAction::Redo),
+        _ => {}
     }
 }
 

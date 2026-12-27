@@ -22,6 +22,9 @@ mod ime_bridge {
             focus: usize,
             allow_enter: bool,
         ) -> Result<(), JsValue>;
+
+        #[wasm_bindgen(js_name = blurImeInput)]
+        pub fn blur_ime_input();
     }
 
     pub fn notify_js_focus(input: &super::ImeInputBox) {
@@ -45,6 +48,13 @@ pub struct ImeInputPlugin;
 impl Plugin for ImeInputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveImeFocus>()
+            .add_observer(
+                |ev: On<crate::keyboard::Keyboard>, mut active_focus: ResMut<ActiveImeFocus>| {
+                    if *ev.event() == crate::keyboard::Keyboard::Cancel {
+                        active_focus.0 = None;
+                    }
+                },
+            )
             .add_systems(
                 PreUpdate,
                 (handle_mouse_focus_click, unfocus_on_esc, sync_focus_state).chain(),
@@ -328,6 +338,11 @@ fn sync_focus_state(
 
     if !active_focus.is_changed() && !force_sync {
         return;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    if active_focus.0.is_none() {
+        ime_bridge::blur_ime_input();
     }
 
     for (entity, mut input, mut border) in &mut all_boxes {

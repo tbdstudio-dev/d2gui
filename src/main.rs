@@ -3,6 +3,7 @@ mod canvas;
 mod debug;
 mod font;
 mod ime_input;
+mod keyboard;
 mod ui;
 mod windows;
 
@@ -11,6 +12,7 @@ use bevy::{asset::AssetMetaCheck, prelude::*};
 use canvas::CanvasPlugin;
 use font::CjkFontPlugin;
 use ime_input::ImeInputPlugin;
+use keyboard::KeyboardPlugin;
 use ui::WorkspaceUiPlugin;
 use vut::VutPlugin;
 
@@ -24,6 +26,7 @@ fn main() {
         VutPlugin,
         CjkFontPlugin,
         ImeInputPlugin,
+        KeyboardPlugin,
         AppPlugin,
         CanvasPlugin,
         WorkspaceUiPlugin,

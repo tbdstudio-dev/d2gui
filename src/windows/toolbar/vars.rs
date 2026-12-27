@@ -23,7 +23,7 @@ pub(super) fn spawn_style_controls(row: &mut ChildSpawnerCommands, env: &VutEnvi
         row,
         env,
         icon!("pencil-ruler"),
-        "Toggle Sketch Mode (d2-config)",
+        "Toggle Sketch Mode (S)",
     )
     .insert(VarsSketchBtn)
     .observe(on_sketch_btn_click);
