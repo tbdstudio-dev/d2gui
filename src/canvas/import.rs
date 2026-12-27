@@ -15,7 +15,7 @@ pub(crate) struct ParsedGraph {
     settings: super::LayoutSettings,
     pub(super) vars: CanvasVars,
     shapes: Vec<CanvasShape>,
-    arrows: Vec<ArrowData>,
+    pub(super) arrows: Vec<ArrowData>,
 }
 
 impl ParsedGraph {
@@ -547,6 +547,7 @@ impl Parser {
                     }
                 }
                 self.graph.arrows.push(ArrowData {
+                    inherited_step: false,
                     shape_ids,
                     label: (!label.is_empty()).then_some(label),
                     direction: ArrowDirection::from_d2_str(sep),
@@ -612,7 +613,7 @@ pub(crate) fn parse(d2_code: &str) -> Option<ParsedGraph> {
 // Resolve inherited IDs with the same path and collision rules as the canvas.
 pub(super) fn parse_parents<'a>(
     pages: impl Iterator<Item = &'a str>,
-) -> Option<(Vec<String>, std::collections::HashMap<String, usize>)> {
+) -> Option<(Vec<String>, std::collections::HashMap<String, usize>, usize)> {
     let mut parser = Parser::default();
     let mut origins = std::collections::HashMap::new();
     for (index, source) in pages.enumerate() {
@@ -624,7 +625,56 @@ pub(super) fn parse_parents<'a>(
     }
     // Render settings belong to the document, not the inherited shape delta.
     parser.graph.vars.d2_config.clear();
-    Some((parser.graph.statements(), origins))
+    Some((
+        parser.graph.statements(),
+        origins,
+        parser.graph.arrows.len(),
+    ))
+}
+
+pub(super) fn step_positions<'a>(
+    pages: impl Iterator<Item = &'a str>,
+) -> Option<std::collections::HashMap<String, Vec3>> {
+    let mut parser = Parser::default();
+    for code in pages {
+        parser.scope("", code)?;
+    }
+    let positions = super::container::initial_positions(&mut parser.graph.shapes);
+    Some(
+        parser
+            .graph
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id.clone(), positions[&s.id].extend((i + 1) as f32 * 10.)))
+            .collect(),
+    )
+}
+
+// Future objects are display-only. Parse through the active page first to
+// resolve references and distinguish new edges from already visible ones.
+pub(super) fn future_items(
+    b: &super::action::boards::Boards,
+) -> Option<(Vec<(usize, CanvasShape)>, Vec<ArrowData>)> {
+    let mut parser = Parser::default();
+    let mut future = Vec::new();
+    let mut arrows = 0;
+    for (index, code) in b.step_sources().enumerate() {
+        let start = parser.graph.shapes.len();
+        parser.scope("", code)?;
+        if index <= b.active {
+            arrows = parser.graph.arrows.len();
+        } else {
+            future.extend((start..parser.graph.shapes.len()).map(|i| (index, i)));
+        }
+    }
+    Some((
+        future
+            .into_iter()
+            .map(|(index, i)| (index, parser.graph.shapes[i].clone()))
+            .collect(),
+        parser.graph.arrows.split_off(arrows),
+    ))
 }
 
 pub(super) fn parse_page(code: &str) -> Option<ParsedGraph> {
@@ -680,9 +730,7 @@ pub(crate) fn spawn_import(
         arrows: parsed_arrows,
         boards,
     } = graph;
-    if let Some(b) = boards {
-        commands.insert_resource(b);
-    }
+
     if !vars.is_empty() {
         commands.spawn(vars);
     }
@@ -705,14 +753,23 @@ pub(crate) fn spawn_import(
         let z = (idx + 1) as f32 * 10.;
         let id = shape.id.clone();
         let pos = positions.get(&id).copied().unwrap_or(Vec2::new(x, y));
-        let ent = spawn_draggable_shape(commands, pos, shape);
+        let location = boards
+            .as_ref()
+            .and_then(|b| b.step_positions.get(&id))
+            .copied()
+            .unwrap_or(pos.extend(z));
+        let ent = spawn_draggable_shape(commands, location.truncate(), shape);
         commands
             .entity(ent)
-            .insert(Transform::from_translation(pos.extend(z)));
+            .insert(Transform::from_translation(location));
         id_to_entity.push((id, ent));
     }
 
+    if let Some(b) = boards {
+        commands.insert_resource(b);
+    }
     for ArrowData {
+        inherited_step,
         shape_ids: ids,
         label,
         direction,
@@ -732,7 +789,7 @@ pub(crate) fn spawn_import(
             })
             .collect();
         if nodes.len() >= 2 {
-            spawn_styled_arrow(
+            let entity = spawn_styled_arrow(
                 commands,
                 arrow_assets,
                 CanvasArrow {
@@ -742,6 +799,11 @@ pub(crate) fn spawn_import(
                     style,
                 },
             );
+            if inherited_step {
+                commands
+                    .entity(entity)
+                    .insert(super::action::boards::InheritedStep);
+            }
         }
     }
 }

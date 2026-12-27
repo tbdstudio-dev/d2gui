@@ -1,6 +1,10 @@
 use super::*;
 use std::collections::HashMap;
 
+/// Canvas-only lock. Inherited shapes remain valid connection endpoints.
+#[derive(Component)]
+pub(crate) struct InheritedStep;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Layers,
@@ -30,7 +34,7 @@ pub struct Boards {
     base: Page,
     inherited: Vec<String>,
     origins: HashMap<String, usize>,
-    // Steps share a canvas, including shapes not visible on earlier steps.
+    // All steps share the same canvas coordinates.
     pub(in crate::canvas) step_positions: HashMap<String, Vec3>,
 }
 #[derive(Clone)]
@@ -46,6 +50,14 @@ pub enum Edit {
 }
 
 impl Boards {
+    pub(in crate::canvas) fn step_sources(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.base.code.as_str()).chain(self.pages.iter().map(|p| p.code.as_str()))
+    }
+
+    pub fn locked(&self, id: &str) -> bool {
+        self.kind == Some(Kind::Steps) && self.origins.contains_key(id)
+    }
+
     pub fn shape_board(&self, id: &str) -> usize {
         self.origins.get(id).copied().unwrap_or(self.active)
     }
@@ -204,6 +216,9 @@ impl Boards {
             return None;
         }
         b.base.code = original_base.unwrap_or_else(|| base.join("\n"));
+        if b.kind == Some(Kind::Steps) {
+            b.step_positions = import::step_positions(b.step_sources()).unwrap_or_default();
+        }
         Some(b)
     }
     pub(super) fn set_render_config(&mut self, config: Vec<D2Var>) {
@@ -233,7 +248,7 @@ pub(super) fn inherited_delete(world: &World, action: &CanvasAction) -> bool {
     let Some(b) = world.get_resource::<Boards>() else {
         return false;
     };
-    if b.inherited.is_empty() {
+    if b.kind == Some(Kind::Steps) || b.inherited.is_empty() {
         return false;
     }
     let Some(graph) = import::parse_page(&b.inherited.join("\n")) else {
@@ -314,7 +329,8 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
     let reload =
         b.active != before.boards.active || (b.active != 0 && b.kind != before.boards.kind);
     if reload {
-        (b.inherited, b.origins) =
+        let inherited_arrows;
+        (b.inherited, b.origins, inherited_arrows) =
             import::parse_parents(b.parents().into_iter().map(|p| p.code.as_str()))
                 .unwrap_or_default();
         let page = if b.active == 0 {
@@ -326,6 +342,13 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
             world.insert_resource(grid::GridWarning("Unable to open this board".into(), 4.));
             return;
         };
+        // Parent pages are parsed first. Keep repeated local connections editable
+        // even if their endpoints and style match an earlier arrow exactly.
+        if b.kind == Some(Kind::Steps) {
+            for arrow in graph.arrows.iter_mut().take(inherited_arrows) {
+                arrow.inherited_step = true;
+            }
+        }
         // Layers have independent shapes but share the root renderer settings.
         if b.active != 0 {
             graph.vars.d2_config = import::source_vars(b.base_code())
@@ -338,10 +361,14 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
         }
         CanvasAction::Import(graph).edit(world);
         world.flush();
-        for (shape, mut t) in world
-            .query::<(&CanvasShape, &mut Transform)>()
+        let mut locked = Vec::new();
+        for (entity, shape, mut t) in world
+            .query::<(Entity, &CanvasShape, &mut Transform)>()
             .iter_mut(world)
         {
+            if b.locked(&shape.id) {
+                locked.push(entity);
+            }
             let position = match b.kind {
                 Some(Kind::Steps) => b.step_positions.get(&shape.id),
                 Some(Kind::Scenarios) => page
@@ -353,6 +380,9 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
             if let Some(pos) = position {
                 t.translation = *pos
             }
+        }
+        for entity in locked {
+            world.entity_mut(entity).insert(InheritedStep);
         }
         container::fit(world);
     }

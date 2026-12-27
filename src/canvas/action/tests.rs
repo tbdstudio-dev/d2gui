@@ -982,7 +982,7 @@ fn inherited_deletion_does_not_desync_the_canvas() {
 }
 
 #[test]
-fn steps_share_canvas_positions_in_both_directions_and_through_history() {
+fn steps_share_positions_but_only_the_owner_can_move_shapes() {
     use boards::{Edit::*, Kind::*};
     let mut w = setup();
     Import(import::parse("a: A").unwrap()).apply(&mut w);
@@ -1002,7 +1002,14 @@ fn steps_share_canvas_positions_in_both_directions_and_through_history() {
         to,
     }
     .apply(&mut w);
+    assert_eq!(shape(&mut w, "b").1, from);
     Board(Select(1)).apply(&mut w);
+    Move {
+        id: "b".into(),
+        from,
+        to,
+    }
+    .apply(&mut w);
     assert_eq!(shape(&mut w, "b").1, to);
     Undo.apply(&mut w);
     assert_eq!(shape(&mut w, "b").1, from);
@@ -1019,10 +1026,10 @@ fn steps_share_canvas_positions_in_both_directions_and_through_history() {
     }
     .apply(&mut w);
     Board(Select(0)).apply(&mut w);
-    assert_eq!(shape(&mut w, "a").1, Vec2::Y);
+    assert_eq!(shape(&mut w, "a").1, origin);
     Move {
         id: "a".into(),
-        from: Vec2::Y,
+        from: origin,
         to: Vec2::X,
     }
     .apply(&mut w);
@@ -1101,4 +1108,84 @@ fn child_toolbar_updates_document_config_without_copying_it_to_boards() {
         assert!(!code.contains("theme-id:") && !code.contains("sketch:"));
         assert!(code.contains("b: "));
     }
+}
+
+#[test]
+fn all_steps_stay_visible_but_only_the_active_page_is_editable() {
+    use boards::{Edit::*, InheritedStep};
+    use future::{FutureArrow, FutureShape};
+    let mut w = setup();
+    w.init_resource::<arrow::ArrowRoutes>();
+    let mut redraw = Schedule::default();
+    redraw.add_systems((future::sync, arrow::route_arrows, shape::sync_board_colors).chain());
+    Import(import::parse("a: A\nsteps: {first: {b: B; a -> b}; second: {c: C; b -> c}}").unwrap())
+        .apply(&mut w);
+    let original = w.resource::<D2SourceState>().code.clone();
+    for i in [0, 1, 2, 1, 0, 2] {
+        Board(Select(i)).apply(&mut w);
+        redraw.run(&mut w);
+        assert_eq!(w.query::<&FutureShape>().iter(&w).count(), 2 - i);
+        assert_eq!(w.query::<&FutureArrow>().iter(&w).count(), 2 - i);
+        assert_eq!(w.query::<&arrow::ArrowHeadVisual>().iter(&w).count(), 2);
+        assert_eq!(
+            w.query_filtered::<&CanvasShape, Without<InheritedStep>>()
+                .iter(&w)
+                .count(),
+            1
+        );
+        assert_eq!(
+            w.query_filtered::<&CanvasArrow, Without<InheritedStep>>()
+                .iter(&w)
+                .count(),
+            usize::from(i > 0)
+        );
+        assert_eq!(w.query::<&shape::ShapeHeader>().iter(&w).count(), 3);
+        assert_eq!(
+            w.query_filtered::<&Sprite, With<ChildOf>>()
+                .iter(&w)
+                .count(),
+            2
+        );
+        assert_eq!(w.resource::<D2SourceState>().code, original);
+    }
+    let a = shape(&mut w, "a").0;
+    let b = shape(&mut w, "b").0;
+    let arrow = w
+        .query_filtered::<Entity, (With<CanvasArrow>, With<InheritedStep>)>()
+        .single(&w)
+        .unwrap();
+    let mut changed = w.get::<CanvasShape>(a).unwrap().clone();
+    changed.label = "Changed".into();
+    PreviewShape(a, changed).apply(&mut w);
+    DeleteShape(b).apply(&mut w);
+    DeleteArrow(arrow).apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, original);
+    assert!(!w.resource::<History>().is_previewing());
+    Connect(vec![
+        ArrowNode {
+            entity: a,
+            shape_id: "a".into(),
+        },
+        ArrowNode {
+            entity: b,
+            shape_id: "b".into(),
+        },
+    ])
+    .apply(&mut w);
+    assert_eq!(
+        w.query_filtered::<&CanvasArrow, Without<InheritedStep>>()
+            .iter(&w)
+            .count(),
+        2
+    );
+    Undo.apply(&mut w);
+    Redo.apply(&mut w);
+    assert_eq!(
+        w.query_filtered::<&CanvasArrow, With<InheritedStep>>()
+            .iter(&w)
+            .count(),
+        1
+    );
+    let restored = shape(&mut w, "a").0;
+    assert!(w.get::<InheritedStep>(restored).is_some());
 }

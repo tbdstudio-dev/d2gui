@@ -28,7 +28,7 @@ pub(super) fn on_open_arrow_editor(
     window_q: Query<&Window, With<PrimaryWindow>>,
     existing_arrow_q: Query<Entity, With<ArrowEditorWindow>>,
     existing_shape_q: Query<Entity, With<ShapeEditorWindow>>,
-    arrows: Query<&CanvasArrow>,
+    arrows: Query<&CanvasArrow, Without<crate::canvas::action::boards::InheritedStep>>,
 ) {
     for ent in &existing_arrow_q {
         safe_despawn(&mut commands, ent);

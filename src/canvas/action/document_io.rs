@@ -19,9 +19,12 @@ impl CanvasDocument {
                 })
                 .collect(),
             arrows: world
-                .query::<&CanvasArrow>()
+                .query::<(&CanvasArrow, Has<boards::InheritedStep>)>()
                 .iter(world)
-                .map(ArrowData::from)
+                .map(|(a, inherited_step)| ArrowData {
+                    inherited_step,
+                    ..ArrowData::from(a)
+                })
                 .collect(),
             layout: world.query::<&LayoutSettings>().iter(world).next().cloned(),
             vars: world.query::<&CanvasVars>().iter(world).next().cloned(),
@@ -30,7 +33,6 @@ impl CanvasDocument {
     }
 
     pub(super) fn restore(self, world: &mut World) {
-        world.insert_resource(self.boards);
         clear_graph(world);
         set_component(world, self.layout);
         set_component(world, self.vars);
@@ -40,6 +42,9 @@ impl CanvasDocument {
             for ShapeData { shape, position } in self.shapes {
                 let id = shape.id.clone();
                 let e = spawn_draggable_shape(&mut commands, position.truncate(), shape);
+                if self.boards.locked(&id) {
+                    commands.entity(e).insert(boards::InheritedStep);
+                }
                 ids.insert(id, e);
                 commands
                     .entity(e)
@@ -54,7 +59,7 @@ impl CanvasDocument {
                         shape_id,
                     })
                     .collect();
-                arrow::spawn_styled_arrow(
+                let entity = arrow::spawn_styled_arrow(
                     &mut commands,
                     &assets,
                     CanvasArrow {
@@ -64,8 +69,12 @@ impl CanvasDocument {
                         style: arrow.style,
                     },
                 );
+                if arrow.inherited_step {
+                    commands.entity(entity).insert(boards::InheritedStep);
+                }
             }
         });
+        world.insert_resource(self.boards);
         world.flush();
         write_source(world, self.source);
     }

@@ -9,7 +9,10 @@ mod class;
 mod sql_table;
 mod style;
 mod text;
-use super::{CanvasToolMode, action::boards::Boards};
+use super::{
+    CanvasToolMode,
+    action::boards::{Boards, InheritedStep},
+};
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
 pub use basic::{BASIC_KINDS, BasicShape, BasicShapeKind};
@@ -150,8 +153,10 @@ pub struct ShapeTitleText;
 pub(super) struct ShapeHeader;
 
 pub(super) fn sync_board_colors(
+    mut commands: Commands,
     boards: Res<Boards>,
     shapes: Query<&CanvasShape>,
+    future: Query<&super::future::FutureShape>,
     mut headers: Query<(
         &ChildOf,
         &mut MeshMaterial2d<ColorMaterial>,
@@ -165,10 +170,30 @@ pub(super) fn sync_board_colors(
         if !boards.is_changed() && !header.is_added() {
             continue;
         }
-        let Ok(shape) = shapes.get(parent.parent()) else {
+        let (shape, index, dimmed) = if let Ok(shape) = shapes.get(parent.parent()) {
+            (
+                shape,
+                boards.shape_board(&shape.id),
+                boards.locked(&shape.id),
+            )
+        } else if let Ok(item) = future.get(parent.parent()) {
+            (&item.shape, item.index, true)
+        } else {
             continue;
         };
-        let index = boards.shape_board(&shape.id);
+        if header.is_added() && dimmed {
+            // One translucent cover dims the header, body, border and both labels together.
+            commands.spawn((
+                ChildOf(parent.parent()),
+                Sprite::from_color(
+                    Color::srgba(0.08, 0.09, 0.12, 0.55),
+                    shape.size + Vec2::splat(3.),
+                ),
+                Transform::from_xyz(0., 0., 0.5),
+                Pickable::IGNORE,
+            ));
+        }
+
         let handle = if index == 0 {
             &assets.header_mat
         } else {
@@ -402,8 +427,12 @@ pub(super) fn refresh_shape(world: &mut World, ent: Entity, shape: CanvasShape) 
     }
 }
 
-fn spawn_visuals(world: &mut World, ent: Entity) {
-    let Some(shape) = world.get::<CanvasShape>(ent) else {
+pub(super) fn spawn_visuals(world: &mut World, ent: Entity) {
+    let Some(shape) = world.get::<CanvasShape>(ent).or_else(|| {
+        world
+            .get::<super::future::FutureShape>(ent)
+            .map(|s| &s.shape)
+    }) else {
         return;
     };
     let size = shape.size;
@@ -485,12 +514,16 @@ fn spawn_visuals(world: &mut World, ent: Entity) {
 }
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,
+    locked: Query<(), With<InheritedStep>>,
     mut drag_state: ResMut<super::action::DragState>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
     mut shapes: Query<(Entity, &mut Transform), With<CanvasShape>>,
 ) {
     if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {
+        return;
+    }
+    if locked.contains(drag_start.entity) {
         return;
     }
     if let Ok((_, tf)) = shapes.get(drag_start.entity) {
@@ -527,7 +560,7 @@ fn on_shape_drag(
     drag: On<PointerDrag>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
-    query: Query<&CanvasShape>,
+    query: Query<&CanvasShape, Without<InheritedStep>>,
     mut commands: Commands,
 ) {
     if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {

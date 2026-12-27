@@ -140,7 +140,23 @@ pub(super) fn spawn_styled_arrow(
     assets: &ArrowHeadAssets,
     arrow: CanvasArrow,
 ) -> Entity {
-    let seg_count = arrow.nodes.len().saturating_sub(1);
+    let count = arrow.nodes.len().saturating_sub(1);
+    spawn_visuals(
+        commands,
+        assets,
+        count,
+        arrow.label.clone().unwrap_or_default(),
+        arrow,
+    )
+}
+
+pub(super) fn spawn_visuals(
+    commands: &mut Commands,
+    assets: &ArrowHeadAssets,
+    seg_count: usize,
+    label: String,
+    arrow: impl Bundle,
+) -> Entity {
     let heads = (0..seg_count * 2)
         .map(|_| {
             commands
@@ -171,7 +187,7 @@ pub(super) fn spawn_styled_arrow(
 
     let lbl_ent = commands
         .spawn((
-            Text2d::new(arrow.label.clone().unwrap_or_default()),
+            Text2d::new(label),
             TextFont {
                 font_size: FontSize::Px(13.0),
                 ..default()
@@ -193,7 +209,7 @@ pub(super) fn spawn_styled_arrow(
         .id();
 
     commands.entity(arrow_ent).observe(
-        |despawn: On<Despawn<CanvasArrow>>,
+        |despawn: On<Despawn<ArrowHeadVisual>>,
          mut cmds: Commands,
          h_q: Query<&ArrowHeadVisual>,
          l_q: Query<&ArrowLabelVisual>,
@@ -255,6 +271,7 @@ pub(crate) fn detect_arrow_click(
     >,
     root: Query<&super::LayoutSettings>,
     routes: Res<ArrowRoutes>,
+    locked: Query<(), With<super::action::boards::InheritedStep>>,
     mut hover: ResMut<CanvasHover>,
     shapes: Query<(Entity, &Transform, &CanvasShape)>,
     mut commands: Commands,
@@ -304,6 +321,9 @@ pub(crate) fn detect_arrow_click(
             }
             return;
         }
+        if locked.contains(entity) {
+            hover.shape = None;
+        }
         if !sh.is_container() {
             return;
         }
@@ -312,7 +332,8 @@ pub(crate) fn detect_arrow_click(
     if matches!(*mode, CanvasToolMode::ConnectArrow(_)) {
         return;
     }
-    let hits = routes.hits(cursor);
+    let mut hits = routes.hits(cursor);
+    hits.retain(|e| !locked.contains(*e));
     hover.arrow = hits.first().copied();
     if hover.arrow.is_some() {
         hover.shape = None;

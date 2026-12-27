@@ -17,10 +17,11 @@ pub(crate) fn update_and_draw_canvas_arrows(
     editor_q: Query<&ArrowEditorWindow>,
     arrows: Query<(
         Entity,
-        &CanvasArrow,
+        AnyOf<(&CanvasArrow, &crate::canvas::future::FutureArrow)>,
         &ArrowHeadVisual,
         &ArrowLabelVisual,
         &ArrowLineVisual,
+        Has<crate::canvas::action::boards::InheritedStep>,
     )>,
     shapes: Query<(&Transform, &CanvasShape)>,
     mut visuals: Query<
@@ -116,7 +117,10 @@ pub(crate) fn update_and_draw_canvas_arrows(
         }
     };
 
-    for (arrow_ent, arrow, head_vis, lbl_vis, line_vis) in &arrows {
+    for (arrow_ent, arrow, head_vis, lbl_vis, line_vis, inherited) in &arrows {
+        let Some(arrow) = arrow.0.or_else(|| arrow.1.map(|a| &a.0)) else {
+            continue;
+        };
         let is_selected = selected_arrow == Some(arrow_ent);
         let hovered = hover.arrow == Some(arrow_ent);
         if hovered && !deleting {
@@ -128,7 +132,16 @@ pub(crate) fn update_and_draw_canvas_arrows(
         let line_z = if raised { 4. } else { 1. };
         let custom_color = arrow.style.stroke.as_deref().and_then(parse_hex_color);
 
-        let target_mat = if is_selected {
+        let target_mat = if inherited {
+            let color = custom_color
+                .unwrap_or(Color::srgb(0.88, 0.92, 0.98))
+                .with_alpha(0.38);
+            let key = format!(
+                "inherited:{}",
+                arrow.style.stroke.as_deref().unwrap_or_default()
+            );
+            assets.get_or_insert_color(&key, color, &mut materials)
+        } else if is_selected {
             assets.selected_material.clone()
         } else if hovered && deleting {
             assets.delete_material.clone()
@@ -218,7 +231,9 @@ pub(crate) fn update_and_draw_canvas_arrows(
                         t2d.0 = txt.clone();
                     }
                     l_tf.translation = pos.extend(line_z + 2.);
-                    color.0 = if hovered {
+                    color.0 = if inherited {
+                        Color::srgba(0.95, 0.96, 1., 0.45)
+                    } else if hovered {
                         hover_color
                     } else {
                         Color::srgb(0.95, 0.96, 1.)

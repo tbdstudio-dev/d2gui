@@ -3,6 +3,7 @@ pub mod arrow;
 pub(crate) mod container;
 pub mod d2_layout;
 pub mod document;
+pub(crate) mod future;
 pub(crate) mod grid;
 pub mod import;
 mod layout;
@@ -35,6 +36,7 @@ impl Plugin for CanvasPlugin {
         grid::install(app);
         app.add_plugins(action::ActionPlugin)
             .add_systems(Startup, layout::restore.after(spawn_initial_canvas))
+            .add_systems(Update, future::sync.before(arrow::route_arrows))
             .add_systems(PostUpdate, shape::sync_board_colors)
             .add_systems(Last, layout::save)
             .init_resource::<ShapeSpawnCounter>()

@@ -20,10 +20,21 @@ pub(crate) struct ArrowRoutes {
 pub(crate) fn route_arrows(
     arrows: Query<(Entity, &CanvasArrow)>,
     shapes: Query<(&Transform, &CanvasShape)>,
+    future_shapes: Query<(&Transform, &crate::canvas::future::FutureShape)>,
+    future_arrows: Query<(Entity, &crate::canvas::future::FutureArrow)>,
     mut routes: ResMut<ArrowRoutes>,
 ) {
     let mut groups = HashMap::<_, Vec<_>>::new();
-    for (entity, arrow) in &arrows {
+    let shape = |e| {
+        shapes
+            .get(e)
+            .ok()
+            .or_else(|| future_shapes.get(e).ok().map(|(t, s)| (t, &s.shape)))
+    };
+    for (entity, arrow) in arrows
+        .iter()
+        .chain(future_arrows.iter().map(|(e, a)| (e, &a.0)))
+    {
         for (i, pair) in arrow.nodes.windows(2).enumerate() {
             let (a, b) = (pair[0].entity, pair[1].entity);
             groups
@@ -34,7 +45,7 @@ pub(crate) fn route_arrows(
     }
     routes.paths.clear();
     for ((a, b), mut group) in groups {
-        let (Ok(start), Ok(end)) = (shapes.get(a), shapes.get(b)) else {
+        let (Some(start), Some(end)) = (shape(a), shape(b)) else {
             continue;
         };
         group.sort_unstable();

@@ -151,6 +151,27 @@ impl CanvasAction {
         {
             return;
         }
+        let locked = match &self {
+            SetParent(_, Some(parent))
+                if world
+                    .get_resource::<boards::Boards>()
+                    .is_some_and(|b| b.locked(parent)) =>
+            {
+                true
+            }
+            Move { id, .. } => world
+                .get_resource::<boards::Boards>()
+                .is_some_and(|b| b.locked(id)),
+            PreviewShape(e, _)
+            | PreviewArrow(e, _)
+            | DeleteShape(e)
+            | DeleteArrow(e)
+            | SetParent(e, _) => world.get::<boards::InheritedStep>(*e).is_some(),
+            _ => false,
+        };
+        if locked {
+            return;
+        }
         // Never regenerate the document from a stale board after a manual source edit.
         if !matches!(self, Import(_) | Undo | Redo | Cancel | Save | Move { .. })
             && let Some(b) = world.get_resource::<boards::Boards>()
@@ -311,6 +332,10 @@ impl CanvasAction {
                     .query::<&CanvasShape>()
                     .iter(world)
                     .any(|s| s.id == shape.id)
+                    || world
+                        .query::<&future::FutureShape>()
+                        .iter(world)
+                        .any(|s| s.shape.id == shape.id)
                 {
                     return false;
                 }

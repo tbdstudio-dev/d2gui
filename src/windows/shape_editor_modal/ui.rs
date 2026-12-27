@@ -21,7 +21,7 @@ pub(super) fn on_open_shape_editor(
     ui_root: Res<UiRootEntity>,
     window_q: Query<&Window, With<PrimaryWindow>>,
     existing_q: Query<Entity, With<ShapeEditorWindow>>,
-    shapes: Query<&CanvasShape>,
+    shapes: Query<&CanvasShape, Without<crate::canvas::action::boards::InheritedStep>>,
 ) {
     for ent in &existing_q {
         safe_despawn(&mut commands, ent);
