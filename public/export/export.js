@@ -1,10 +1,11 @@
-function chooseExportOptions(format, width, height) {
+function chooseExportOptions(format, width, height, defaultSeconds = 3) {
   const dialog = document.getElementById("export-dialog");
   const form = dialog.querySelector("form");
   const fields = form.elements;
   const presets = form.querySelectorAll("[data-scale]");
   const hint = form.querySelector("small");
   form.reset();
+  if (format === "GIF") fields.seconds.value = defaultSeconds;
   dialog.returnValue = "";
   form.querySelector("h2").textContent = "匯出 " + format;
   const animated = format === "GIF";
@@ -86,11 +87,20 @@ async function rasterizeDiagram(svg, format) {
   const width = box.width || root.width.baseVal.value;
   const height = box.height || root.height.baseVal.value;
   if (!(width > 0 && height > 0)) throw new Error("無效的圖表尺寸");
-  const paths = root.querySelectorAll(".animated-connection, [style*='dashdraw']");
-  if (format === "GIF" && !paths.length) {
-    throw new Error("找不到流動箭頭。請先在 D2 連線上設定 style.animated: true。");
+  const paths = [...root.querySelectorAll(".animated-connection, [style*='dashdraw']")];
+  const boards = [...root.querySelectorAll("g[style*='d2Transition']")];
+  if (format === "GIF" && !paths.length && boards.length < 2) {
+    throw new Error("找不到動畫元素。請先在連線上設定 style.animated: true，或建立 Steps / Scenarios / Layers。");
   }
-  const options = await chooseExportOptions(format, width, height);
+  let cycleMs = 0;
+  let defaultSeconds = 3;
+  if (boards.length >= 2) {
+    const dur = boards[0].style.animationDuration || "";
+    const ms = parseFloat(dur) * (dur.endsWith("ms") ? 1 : 1000);
+    cycleMs = ms > 0 ? ms : boards.length * 1200;
+    defaultSeconds = Math.min(30, Math.max(1, Math.ceil(cycleMs / 1000)));
+  }
+  const options = await chooseExportOptions(format, width, height, defaultSeconds);
   if (!options) return null;
   if (options.transparent) {
     // D2 places its background directly under the diagram, outside shape groups.
@@ -147,14 +157,14 @@ async function rasterizeDiagram(svg, format) {
       URL.revokeObjectURL(url);
     }
   }
-  if (format === "GIF") return encodeGif(paths, options, draw, ctx);
+  if (format === "GIF") return encodeGif(paths, boards, cycleMs, options, draw, ctx);
   await draw();
   const result = await new Promise(resolve => canvas.toBlob(resolve, mime, options.quality));
   if (result?.type !== mime) throw new Error("瀏覽器無法編碼 " + mime);
   return result;
 }
 
-async function encodeGif(paths, {width, height, fps, seconds}, draw, ctx) {
+async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, draw, ctx) {
   const dialog = document.getElementById("export-progress");
   const progress = dialog.querySelector("progress");
   const label = dialog.querySelector("output");
@@ -167,11 +177,37 @@ async function encodeGif(paths, {width, height, fps, seconds}, draw, ctx) {
   progress.max = count;
   progress.value = 0;
   dialog.showModal();
-  // Freeze D2's CSS dashdraw animation at a deterministic time in each SVG.
+  let boardAnchor = null;
+  if (boards.length >= 2) {
+    const shared = boards[0].ownerDocument.createElementNS(boards[0].namespaceURI, "defs");
+    for (const board of boards) {
+      for (const def of board.querySelectorAll("marker[id]")) {
+        shared.append(def);
+      }
+      board.style.removeProperty("animation");
+      board.style.setProperty("opacity", "1", "important");
+    }
+    if (shared.childElementCount) boards[0].before(shared);
+    boardAnchor = boards[0].ownerDocument.createComment("board");
+    boards[0].before(boardAnchor);
+    for (const board of boards) board.remove();
+  }
+  // Freeze D2's CSS dashdraw animation and swap the active board deterministically.
   const ticks = i => Math.round(i * 100 / fps); // GIF stores centiseconds.
+  const stepMs = boards.length >= 2 ? cycleMs / boards.length : 0;
   async function render() {
+    let mounted = null;
     for (let i = 0; i < count; i++) {
       label.textContent = "匯出 GIF · " + (i + 1) + " / " + count;
+      if (boards.length >= 2) {
+        const active = Math.floor((((i / fps) * 1000) % cycleMs) / stepMs) % boards.length;
+        const next = boards[active];
+        if (mounted !== next) {
+          mounted?.remove();
+          boardAnchor.before(next);
+          mounted = next;
+        }
+      }
       for (const path of paths) {
         path.style.setProperty("animation-play-state", "paused", "important");
         path.style.setProperty("animation-delay", (-i / fps) + "s", "important");
