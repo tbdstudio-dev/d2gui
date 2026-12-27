@@ -169,7 +169,7 @@ pub fn spawn_d2_svg_window(
         .with_children(|controls| {
             spawn_dropdown(controls, env, "Export", 96., 96., None, (), |menu| {
                 #[cfg(target_arch = "wasm32")]
-                let formats = ["SVG", "PNG", "JPG", "WebP", "GIF"];
+                let formats = ["SVG", "PNG", "JPG", "WebP", "GIF", "PDF"];
                 #[cfg(not(target_arch = "wasm32"))]
                 let formats = ["SVG"];
                 for format in formats {

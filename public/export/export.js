@@ -12,7 +12,7 @@ function chooseExportOptions(format, width, height, {defaultSeconds = 3, boardFr
   const showGifTiming = animated && !boardFrameCount;
   document.getElementById("gif-settings").hidden = !showGifTiming;
   fields.seconds.disabled = !showGifTiming;
-  fields.transparent.checked = !animated && format !== "JPG";
+  fields.transparent.checked = !animated && format !== "JPG" && format !== "PDF";
   fields.transparent.parentElement.hidden = !fields.transparent.checked;
   fields.quality.parentElement.hidden = animated || format === "PNG";
   const pixels = n => Math.max(1, Math.round(n));
@@ -119,18 +119,31 @@ async function rasterizeDiagram(svg, format) {
   }
 
   // SVG loaded as an image cannot fetch external icons.
+  const brokenIconDataUrl = "data:image/svg+xml;utf8," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 2 H16 L21 7 V22 H3 Z" fill="#CBE0FB" stroke="#8C8C8C" stroke-width="1.6"/><path d="M16 2 V7 H21 Z" fill="#FFFFFF" stroke="#8C8C8C" stroke-width="1.6"/><path d="M4 21.2 C6.2 15.6 9.6 13.8 12.6 15.2 C15.2 16.4 17.4 18.2 20 21.2 Z" fill="#58A528"/><path d="M10.5 23 L23 10.5 L23 14.2 L14.2 23 Z" fill="#FFFFFF"/></svg>'
+  );
   await Promise.all([...doc.querySelectorAll("image")].map(async icon => {
-    const href = icon.href.baseVal;
+    const href = icon.href?.baseVal || icon.getAttribute("href") || icon.getAttributeNS("http://www.w3.org/1999/xlink", "href");
     if (!href || /^(data:|#)/i.test(href)) return;
-    const response = await fetch(href, {credentials: "omit"});
-    if (!response.ok) throw new Error("無法載入圖示 " + href);
-    const blob = await response.blob();
-    const reader = new FileReader();
-    const data = await new Promise((resolve, reject) => {
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
+    const proxied = href.startsWith("https://icons.d2lang.com/")
+      ? "/d2-icons/" + href.slice("https://icons.d2lang.com/".length)
+      : /^https?:\/\//i.test(href)
+      ? "/d2-icons/?url=" + encodeURIComponent(href)
+      : href;
+    let response = await fetch(proxied, {credentials: "omit"}).catch(() => null);
+    if (!response?.ok || (response.headers.get("content-type") || "").toLowerCase().startsWith("text/html")) {
+      response = await fetch(href, {credentials: "omit"}).catch(() => null);
+    }
+    let data = brokenIconDataUrl;
+    if (response?.ok && !(response.headers.get("content-type") || "").toLowerCase().startsWith("text/html")) {
+      const blob = await response.blob();
+      const reader = new FileReader();
+      data = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error("讀取圖示失敗"));
+        reader.readAsDataURL(blob);
+      });
+    }
     icon.setAttribute("href", data);
     icon.removeAttributeNS("http://www.w3.org/1999/xlink", "href");
   }));
@@ -160,6 +173,7 @@ async function rasterizeDiagram(svg, format) {
     }
   }
   if (format === "GIF") return encodeGif(paths, boards, cycleMs, options, draw, ctx);
+  if (format === "PDF") return encodePdf(boards, options, draw, canvas);
   await draw();
   const result = await new Promise(resolve => canvas.toBlob(resolve, mime, options.quality));
   if (result?.type !== mime) throw new Error("瀏覽器無法編碼 " + mime);
@@ -241,6 +255,110 @@ async function encodeGif(paths, boards, cycleMs, {width, height, fps, seconds}, 
   }
 }
 
+async function encodePdf(boards, {width, height, quality}, draw, canvas) {
+  let boardAnchor = null;
+  if (boards.length >= 2) {
+    const shared = boards[0].ownerDocument.createElementNS(boards[0].namespaceURI, "defs");
+    for (const board of boards) {
+      for (const def of board.querySelectorAll("marker[id]")) {
+        shared.append(def);
+      }
+      board.style.removeProperty("animation");
+      board.style.setProperty("opacity", "1", "important");
+    }
+    if (shared.childElementCount) boards[0].before(shared);
+    boardAnchor = boards[0].ownerDocument.createComment("board");
+    boards[0].before(boardAnchor);
+    for (const board of boards) board.remove();
+  }
+
+  const pageCount = boards.length >= 2 ? boards.length : 1;
+  const jpegs = [];
+  let mounted = null;
+  for (let i = 0; i < pageCount; i++) {
+    if (boards.length >= 2) {
+      const next = boards[i];
+      if (mounted !== next) {
+        mounted?.remove();
+        boardAnchor.before(next);
+        mounted = next;
+      }
+    }
+    await draw();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (!blob) throw new Error("瀏覽器無法編碼 PDF 頁面");
+    jpegs.push(new Uint8Array(await blob.arrayBuffer()));
+  }
+
+  return new Blob([buildPdf(jpegs, width, height)], {type: "application/pdf"});
+}
+
+function buildPdf(jpegs, pxW, pxH) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  let offset = 0;
+  const push = data => {
+    const bytes = typeof data === "string" ? enc.encode(data) : data;
+    chunks.push(bytes);
+    offset += bytes.length;
+  };
+
+  // Use 72pt/in with 0.75pt per pixel (96dpi CSS pixels).
+  const ptW = +(pxW * 0.75).toFixed(2);
+  const ptH = +(pxH * 0.75).toFixed(2);
+  const totalObjects = 2 + jpegs.length * 3;
+  const offsets = new Array(totalObjects + 1).fill(0);
+  const kids = jpegs.map((_, i) => (3 + i * 3) + " 0 R").join(" ");
+
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+  offsets[1] = offset;
+  push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+  offsets[2] = offset;
+  push(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${jpegs.length} >>\nendobj\n`);
+
+  for (let i = 0; i < jpegs.length; i++) {
+    const pageId = 3 + i * 3;
+    const imgId = pageId + 1;
+    const contentId = pageId + 2;
+    const jpeg = jpegs[i];
+    const stream = `q ${ptW} 0 0 ${ptH} 0 0 cm /Im0 Do Q`;
+
+    offsets[pageId] = offset;
+    push(
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] ` +
+      `/Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`
+    );
+
+    offsets[imgId] = offset;
+    push(
+      `${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`
+    );
+    push(jpeg);
+    push("\nendstream\nendobj\n");
+
+    offsets[contentId] = offset;
+    push(`${contentId} 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`);
+  }
+
+  const xrefOffset = offset;
+  push(`xref\n0 ${totalObjects + 1}\n0000000000 65535 f \n`);
+  for (let id = 1; id <= totalObjects; id++) {
+    push(String(offsets[id]).padStart(10, "0") + " 00000 n \n");
+  }
+  push(`trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+  const out = new Uint8Array(offset);
+  let pos = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, pos);
+    pos += chunk.length;
+  }
+  return out;
+}
+
 window.exportD2Diagram = async (svg, format) => {
   try {
     const ext = format.toLowerCase();
@@ -254,6 +372,6 @@ window.exportD2Diagram = async (svg, format) => {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   } catch (error) {
-    alert(format + " 匯出失敗：" + error.message);
+    alert(format + " 匯出失敗：" + (error?.message || String(error)));
   }
 };
