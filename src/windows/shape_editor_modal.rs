@@ -118,6 +118,12 @@ fn on_delete_shape_editor(
     }
 }
 
+fn contains_d2_var(value: &str) -> bool {
+    value
+        .find("${")
+        .is_some_and(|start| value[start + 2..].contains('}'))
+}
+
 pub(super) fn validate_shape_for_save(shape: &CanvasShape) -> Result<(), &'static str> {
     if let ShapeKind::Basic(b) = &shape.kind
         && b.kind == BasicShapeKind::Image
@@ -125,9 +131,11 @@ pub(super) fn validate_shape_for_save(shape: &CanvasShape) -> Result<(), &'stati
         let Some(url) = b.icon.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
             return Err("Shape type 'image' requires an SVG URL in Icon URL.");
         };
-        let path_part = url.split(['?', '#']).next().unwrap_or(url);
-        if !path_part.to_ascii_lowercase().ends_with(".svg") {
-            return Err("Icon URL must end with .svg when shape type is 'image'.");
+        if !contains_d2_var(url) {
+            let path_part = url.split(['?', '#']).next().unwrap_or(url);
+            if !path_part.to_ascii_lowercase().ends_with(".svg") {
+                return Err("Icon URL must end with .svg when shape type is 'image'.");
+            }
         }
     }
     Ok(())
@@ -197,4 +205,23 @@ fn on_cancel_shape_editor(
         commands.queue(CanvasAction::Cancel);
         safe_despawn(&mut commands, win_ent);
     }
+}
+
+#[test]
+fn validate_shape_for_save_allows_var_icon_for_image() {
+    let mut shape = CanvasShape::new("gg".into(), "gg".into(), ShapeKind::from_d2("image"));
+    if let ShapeKind::Basic(b) = &mut shape.kind {
+        b.icon = Some("${link}".into());
+    }
+    assert!(validate_shape_for_save(&shape).is_ok());
+
+    if let ShapeKind::Basic(b) = &mut shape.kind {
+        b.icon = Some("https://example.com/icon.png".into());
+    }
+    assert!(validate_shape_for_save(&shape).is_err());
+
+    if let ShapeKind::Basic(b) = &mut shape.kind {
+        b.icon = Some("https://icons.d2lang.com/icons/aws/compute/ec2.svg".into());
+    }
+    assert!(validate_shape_for_save(&shape).is_ok());
 }

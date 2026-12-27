@@ -4,6 +4,7 @@ use crate::{
         CanvasArrow, CanvasShape, CanvasToolMode, CanvasVars, D2Var,
         action::{CanvasAction, variable_source},
         arrow::ArrowLabelVisual,
+        shape::ShapeKind,
         vars::{HAND_LIMIT, VariableEdit},
     },
     ime_input::{ImeInputBox, spawn_ime_input},
@@ -486,7 +487,7 @@ fn links(
             gizmos.circle_2d(end, 5., LILAC);
         };
         for (s, pos) in &shapes {
-            if s.label.contains(&token) {
+            if shape_uses_token(s, &token) {
                 draw(pos)
             }
         }
@@ -498,6 +499,35 @@ fn links(
             }
         }
     }
+}
+
+fn shape_uses_token(shape: &CanvasShape, token: &str) -> bool {
+    if shape.label.contains(token) {
+        return true;
+    }
+    match &shape.kind {
+        ShapeKind::Basic(b) => b.icon.as_deref().is_some_and(|v| v.contains(token)),
+        ShapeKind::Text(_) => false,
+        ShapeKind::Class(c) => c.members.iter().any(|m| m.to_string().contains(token)),
+        ShapeKind::SqlTable(t) => t
+            .columns
+            .iter()
+            .any(|c| c.name.contains(token) || c.ty.contains(token)),
+    }
+}
+
+#[test]
+fn shape_uses_token_matches_icon_variable() {
+    let mut shape = CanvasShape::new(
+        "gg".into(),
+        "gg".into(),
+        ShapeKind::from_d2("image"),
+    );
+    if let ShapeKind::Basic(b) = &mut shape.kind {
+        b.icon = Some("${link}".into());
+    }
+    assert!(shape_uses_token(&shape, "${link}"));
+    assert!(!shape_uses_token(&shape, "${other}"));
 }
 
 #[test]
