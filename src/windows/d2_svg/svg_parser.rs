@@ -18,7 +18,11 @@ pub(super) struct SvgText {
 
 fn attr_str<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let key = format!(r#"{name}=""#);
-    tag.split(&key).nth(1)?.split('"').next()
+    // A search for d="..." must not match id="..." or marker-end="...".
+    let (offset, _) = tag
+        .match_indices(&key)
+        .find(|(i, _)| *i == 0 || tag.as_bytes()[i - 1].is_ascii_whitespace())?;
+    tag[offset + key.len()..].split('"').next()
 }
 
 fn style_val<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
@@ -286,6 +290,8 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     let cleaned = strip_tag_block(inner, "style");
     let cleaned = strip_tag_block(&cleaned, "mask");
     let cleaned = strip_tag_block(&cleaned, "pattern");
+    // Arrowheads are drawn explicitly in the preview. Omit the templates.
+    let cleaned = strip_tag_block(&cleaned, "marker");
 
     let mut no_mask = String::with_capacity(cleaned.len());
     let mut rest = cleaned.as_str();
@@ -396,6 +402,9 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
             }
         }
 
+        if tag_fixed.contains("marker-") {
+            append_arrowheads(&mut paths_done, &tag_fixed, &pts);
+        }
         if let Some(dasharray) = style_val(style, "stroke-dasharray") {
             let clean_dash = dasharray.replace(',', " ");
             if attr_str(raw_tag, "stroke-dasharray").is_none() {
@@ -434,102 +443,60 @@ pub(super) fn d2_dash_svg_to_smil(svg: &str) -> String {
     // Only D2 shapes and connections with a stroke should draw outlines.
     // Fill-only label backgrounds inherit the SVG default of no stroke.
     // The extracted diagram can inherit xlink:href bindings from the discarded outer SVG.
-    let out = format!(
+    format!(
         r#"<?xml version="1.0" encoding="utf-8"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" fill="none" stroke="none" stroke-width="2" viewBox="{vb_x} {vb_y} {vb_w} {vb_h}">{paths_done}</svg>"#
-    );
-    expand_d2_arrow_markers(&out)
+    )
 }
 
-fn expand_d2_arrow_markers(svg: &str) -> String {
-    let mut arrows_svg = String::new();
-
-    for segment in svg.split("<path ") {
-        let Some(end_idx) = segment.find('>') else {
+// Keep arrowheads in the path's coordinate system, including any enclosing
+// frame/group translations. The triangle itself needs no transform.
+fn append_arrowheads(out: &mut String, tag: &str, pts: &[Vec2]) {
+    use std::fmt::Write;
+    if pts.len() < 2 {
+        return;
+    }
+    let stroke = attr_str(tag, "stroke").unwrap_or("#0A0F25");
+    let transform = attr_str(tag, "transform")
+        .map(|value| format!(r#" transform="{value}""#))
+        .unwrap_or_default();
+    let last = pts.len() - 1;
+    for (marker, end, previous) in [
+        ("marker-start", pts[0], pts[1]),
+        ("marker-end", pts[last], pts[last - 1]),
+    ] {
+        if !attr_str(tag, marker).is_some_and(|v| v.starts_with("url(")) {
+            continue;
+        }
+        let Some(direction) = (end - previous).try_normalize() else {
             continue;
         };
-        let attrs = &segment[..end_idx];
-
-        let has_end = attrs.contains("marker-end=");
-        let has_start = attrs.contains("marker-start=");
-        if !has_end && !has_start {
-            continue;
-        }
-
-        let Some(d) = extract_attr(attrs, "d") else {
-            continue;
-        };
-        let stroke = extract_attr(attrs, "stroke").unwrap_or("#0A0F25");
-
-        let pts = parse_path_points(d);
-        if pts.len() < 2 {
-            continue;
-        }
-
-        if has_end {
-            let p_end = pts[pts.len() - 1];
-            let p_prev = pts[pts.len() - 2];
-            let angle_deg = (p_end.y - p_prev.y).atan2(p_end.x - p_prev.x).to_degrees();
-            arrows_svg.push_str(&format!(
-                r#"<polygon points="3,0 -9,-5 -9,5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
-                p_end.x, p_end.y, angle_deg
-            ));
-        }
-
-        if has_start {
-            let p_start = pts[0];
-            let p_next = pts[1];
-            let angle_deg = (p_start.y - p_next.y)
-                .atan2(p_start.x - p_next.x)
-                .to_degrees();
-            arrows_svg.push_str(&format!(
-                r#"<polygon points="3,0 -9,-5 -9,5" fill="{stroke}" transform="translate({:.2},{:.2}) rotate({:.2})" />"#,
-                p_start.x, p_start.y, angle_deg
-            ));
-        }
+        let tip = end + direction * 3.;
+        let base = end - direction * 9.;
+        let side = direction.perp() * 5.;
+        let [a, b] = [base - side, base + side];
+        write!(out, r#"<polygon points="{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}" fill="{stroke}" stroke="none"{transform}/>"#,
+            tip.x, tip.y, a.x, a.y, b.x, b.y).unwrap();
     }
-
-    if arrows_svg.is_empty() {
-        return svg.to_string();
-    }
-
-    if let Some(pos) = svg.rfind("</svg>") {
-        let mut result = String::with_capacity(svg.len() + arrows_svg.len());
-        result.push_str(&svg[..pos]);
-        result.push_str(&arrows_svg);
-        result.push_str(&svg[pos..]);
-        result
-    } else {
-        svg.to_string()
-    }
-}
-
-fn extract_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
-    let key = format!(r#"{name}=""#);
-    let start = attrs.find(&key)? + key.len();
-    let end = attrs[start..].find('"')? + start;
-    Some(&attrs[start..end])
 }
 
 fn parse_path_points(d: &str) -> Vec<Vec2> {
-    let cleaned: String = d
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphabetic() || c == ',' {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-
-    let nums: Vec<f32> = cleaned
-        .split_whitespace()
-        .filter_map(|s| s.parse::<f32>().ok())
-        .collect();
-
-    nums.chunks_exact(2)
-        .map(|pair| Vec2::new(pair[0], pair[1]))
-        .collect()
+    use vut_core::VectorPathEl::*;
+    // Use the renderer's own SVG parser so relative commands, compact
+    // numbers and curve control points resolve exactly as the line does.
+    let Ok(path) = vut_core::VectorPath::from_svg_d(d) else {
+        return Vec::new();
+    };
+    let mut points = Vec::new();
+    for command in path.0 {
+        match command {
+            MoveTo(p) | LineTo(p) => points.push(Vec2::from_array(p)),
+            QuadTo(c, p) => points.extend([c, p].map(Vec2::from_array)),
+            CurveTo(c1, c2, p) => points.extend([c1, c2, p].map(Vec2::from_array)),
+            ClosePath => {}
+        }
+    }
+    points.dedup();
+    points
 }
 
 #[test]
@@ -700,4 +667,52 @@ fn preview_preserves_xlink_inherited_from_outer_svg() {
         node.attribute(("http://www.w3.org/1999/xlink", "href")),
         Some("#board")
     );
+}
+
+#[test]
+fn tala_preview_draws_only_the_arrow_at_the_edge_endpoint() {
+    let svg = r##"<svg viewBox="-101 -101 439 268">
+        <g style="animation: d2Transition-1 3600ms infinite">
+          <marker id="mk" markerWidth="10" markerHeight="12" refX="7" refY="6" viewBox="0 0 10 12">
+            <polygon points="0,0 10,6 0,12" fill="#170034"/>
+          </marker>
+          <path d="M 89 33 L 170 33" stroke="#170034" fill="none" marker-end="url(#mk)"/>
+        </g>
+    </svg>"##;
+    let preview = d2_dash_svg_to_smil(svg);
+    vut::AnimatedVector::from_svg_str(&preview).unwrap();
+    let doc = roxmltree::Document::parse(&preview).unwrap();
+    let mut arrows = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("polygon"));
+    let arrow = arrows.next().unwrap();
+    assert_eq!(
+        arrow.attribute("points"),
+        Some("173.00,33.00 161.00,28.00 161.00,38.00")
+    );
+    assert_eq!(arrow.attribute("fill"), Some("#170034"));
+    assert!(arrows.next().is_none());
+}
+
+#[test]
+fn arrow_position_matches_rendered_path_inside_translated_frame() {
+    for d in ["M89 33h81", "M89,33l81,0", "M89 33c20 0 81 0 81 0"] {
+        let svg = format!(
+            r##"<svg viewBox="-101 -101 439 268"><g transform="translate(9 12)"><path id="edge" marker-end="url(#mk)" d="{d}" stroke="#170034"/></g></svg>"##
+        );
+        let preview = d2_dash_svg_to_smil(&svg);
+        let vector = vut::AnimatedVector::from_svg_str(&preview).unwrap();
+        let vut_core::VectorNode::Group(group) = &vector.document.nodes[0] else {
+            panic!("missing group")
+        };
+        let vut_core::VectorNode::Shape(arrow) = &group.children[0] else {
+            panic!("missing arrowhead")
+        };
+        assert_eq!(
+            arrow.path.0[0],
+            vut_core::VectorPathEl::MoveTo([173., 33.]),
+            "{d}"
+        );
+        assert_eq!(group.children.len(), 2);
+    }
 }

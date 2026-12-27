@@ -244,7 +244,7 @@
     // renderer cannot lay out. Let the browser paint just those groups, leaving
     // the vector diagram, animated edges and original download intact.
     async function blockPreview(svg) {
-      if (!svg.includes('light-code') && !svg.includes('data-mml-node') && !svg.includes('shadow-filter')) return null;
+      if (!svg.includes('<marker') && !svg.includes('light-code') && !svg.includes('data-mml-node') && !svg.includes('shadow-filter')) return null;
       const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
       const diagram = doc.querySelector("svg.d2-svg");
       if (!diagram) return null;
@@ -254,7 +254,33 @@
       for (const math of diagram.querySelectorAll('svg[role="img"]')) {
         if (math.querySelector('[data-mml-node="math"]')) groups.push(math.parentElement);
       }
-      if (!groups.length) return shadows ? {vector: xml.serializeToString(doc)} : null;
+      // Keep the edge itself vector-based. Let the browser paint its native
+      // markers, including markerUnits, refX/refY and start/end orientation.
+      const markers = [...doc.querySelectorAll("marker")];
+      const hasMarker = el => el.hasAttribute("marker-start") || el.hasAttribute("marker-end") ||
+        el.style.markerStart || el.style.markerEnd;
+      // Animated D2 SVGs store shared paths in defs. Only expand references
+      // used by this frame, preserving the instance's coordinates and style.
+      for (const use of diagram.querySelectorAll("use")) {
+        if (use.closest("defs, marker")) continue;
+        const href = use.href.baseVal;
+        const edge = href.startsWith("#") && doc.getElementById(href.slice(1));
+        if (!edge || !edge.matches("path, line, polyline") || !hasMarker(edge)) continue;
+        const instance = document.createElementNS(diagram.namespaceURI, "g");
+        for (const attr of use.attributes) {
+          if (!["href", "x", "y"].includes(attr.localName)) instance.setAttribute(attr.name, attr.value);
+        }
+        const copy = edge.cloneNode(true);
+        copy.removeAttribute("id");
+        const x = use.x.baseVal.value, y = use.y.baseVal.value;
+        if (x || y) copy.setAttribute("transform", `translate(${x},${y}) ${copy.getAttribute("transform") || ""}`);
+        instance.append(copy);
+        use.replaceWith(instance);
+      }
+      const edges = new Set([...diagram.querySelectorAll("path, line, polyline")].filter(
+        el => markers.length && !el.closest("marker, defs") && hasMarker(el)
+      ));
+      if (!groups.length && !edges.size) return shadows ? {vector: xml.serializeToString(doc)} : null;
 
       const layer = diagram.cloneNode(false);
       layer.setAttribute("xmlns", "http://www.w3.org/2000/svg");
@@ -267,8 +293,18 @@
       layer.setAttribute("width", canvas.width);
       layer.setAttribute("height", canvas.height);
       for (const style of diagram.querySelectorAll("style")) layer.append(style.cloneNode(true));
-      for (const group of groups) {
+      for (const marker of markers) layer.append(marker.cloneNode(true));
+      for (const group of [...groups, ...edges]) {
         let copy = group.cloneNode(true);
+        if (edges.has(group)) {
+          copy.style.setProperty("stroke-opacity", "0", "important");
+          copy.style.setProperty("fill", "none", "important");
+          copy.removeAttribute("mask");
+          for (const key of ["marker-start", "marker-end", "marker-mid", "marker"]) {
+            group.removeAttribute(key);
+            group.style.removeProperty(key);
+          }
+        }
         for (let el = group.parentElement; el && el !== diagram; el = el.parentElement) {
           const parent = el.cloneNode(false);
           parent.removeAttribute("id");
@@ -278,8 +314,9 @@
           copy = parent;
         }
         layer.append(copy);
-        group.remove();
+        if (!edges.has(group)) group.remove();
       }
+      for (const marker of markers) marker.remove();
       const url = URL.createObjectURL(new Blob([xml.serializeToString(layer)], {type:"image/svg+xml"}));
       try {
         const image = new Image();
@@ -306,6 +343,15 @@
       const delay = cycle > 0 ? cycle / groups.length : interval;
       if (!(delay > 0)) return null;
 
+      // D2 can reuse a previous board's marker IDs via paths in shared defs.
+      // Keep those definitions in scope when isolating each animation frame.
+      const shared = doc.createElementNS(groups[0].namespaceURI, "defs");
+      for (const group of groups) {
+        for (const definition of group.querySelectorAll("marker[id]")) {
+          shared.append(definition);
+        }
+      }
+      if (shared.childElementCount) groups[0].before(shared);
       const marker = doc.createComment("board");
       groups[0].before(marker);
       for (const group of groups) group.remove();
