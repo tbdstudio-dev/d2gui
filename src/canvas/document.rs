@@ -25,7 +25,7 @@ pub struct ShapeData {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArrowData {
-    pub(crate) inherited_step: bool,
+    pub(crate) inherited: bool,
     /// Ordered D2 IDs. Repeated IDs are valid for loops.
     pub shape_ids: Vec<String>,
     pub label: Option<String>,
@@ -36,7 +36,7 @@ pub struct ArrowData {
 impl From<&super::CanvasArrow> for ArrowData {
     fn from(arrow: &super::CanvasArrow) -> Self {
         Self {
-            inherited_step: false,
+            inherited: false,
             shape_ids: arrow
                 .nodes
                 .iter()

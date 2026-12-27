@@ -271,7 +271,7 @@ pub(crate) fn detect_arrow_click(
     >,
     root: Query<&super::LayoutSettings>,
     routes: Res<ArrowRoutes>,
-    locked: Query<(), With<super::action::boards::InheritedStep>>,
+    locked: Query<(), With<super::action::boards::InheritedBoard>>,
     mut hover: ResMut<CanvasHover>,
     shapes: Query<(Entity, &Transform, &CanvasShape)>,
     mut commands: Commands,

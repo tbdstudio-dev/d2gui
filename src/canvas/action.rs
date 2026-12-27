@@ -166,7 +166,7 @@ impl CanvasAction {
             | PreviewArrow(e, _)
             | DeleteShape(e)
             | DeleteArrow(e)
-            | SetParent(e, _) => world.get::<boards::InheritedStep>(*e).is_some(),
+            | SetParent(e, _) => world.get::<boards::InheritedBoard>(*e).is_some(),
             _ => false,
         };
         if locked {
@@ -180,17 +180,6 @@ impl CanvasAction {
         {
             world.insert_resource(grid::GridWarning(
                 "Import the edited D2 source before editing boards".into(),
-                4.,
-            ));
-            return;
-        }
-        if matches!(self, DeleteShape(_) | DeleteArrow(_)) && boards::inherited_delete(world, &self)
-        {
-            if let Some(old) = h.preview.take() {
-                old.restore(world);
-            }
-            world.insert_resource(grid::GridWarning(
-                "Delete inherited items on the board where they were created".into(),
                 4.,
             ));
             return;
@@ -333,9 +322,8 @@ impl CanvasAction {
                     .iter(world)
                     .any(|s| s.id == shape.id)
                     || world
-                        .query::<&future::FutureShape>()
-                        .iter(world)
-                        .any(|s| s.shape.id == shape.id)
+                        .get_resource::<boards::Boards>()
+                        .is_some_and(|b| b.conflicts_with_descendant(&shape.id))
                 {
                     return false;
                 }

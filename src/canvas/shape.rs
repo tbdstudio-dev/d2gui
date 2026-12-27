@@ -11,7 +11,7 @@ mod style;
 mod text;
 use super::{
     CanvasToolMode,
-    action::boards::{Boards, InheritedStep},
+    action::boards::{Boards, InheritedBoard},
 };
 use crate::windows::ActiveModalGuard;
 use crate::windows::shape_editor_modal::ShapeEditorWindow;
@@ -156,7 +156,6 @@ pub(super) fn sync_board_colors(
     mut commands: Commands,
     boards: Res<Boards>,
     shapes: Query<&CanvasShape>,
-    future: Query<&super::future::FutureShape>,
     mut headers: Query<(
         &ChildOf,
         &mut MeshMaterial2d<ColorMaterial>,
@@ -170,17 +169,11 @@ pub(super) fn sync_board_colors(
         if !boards.is_changed() && !header.is_added() {
             continue;
         }
-        let (shape, index, dimmed) = if let Ok(shape) = shapes.get(parent.parent()) {
-            (
-                shape,
-                boards.shape_board(&shape.id),
-                boards.locked(&shape.id),
-            )
-        } else if let Ok(item) = future.get(parent.parent()) {
-            (&item.shape, item.index, true)
-        } else {
+        let Ok(shape) = shapes.get(parent.parent()) else {
             continue;
         };
+        let index = boards.shape_board(&shape.id);
+        let dimmed = boards.locked(&shape.id);
         if header.is_added() && dimmed {
             // One translucent cover dims the header, body, border and both labels together.
             commands.spawn((
@@ -427,12 +420,8 @@ pub(super) fn refresh_shape(world: &mut World, ent: Entity, shape: CanvasShape) 
     }
 }
 
-pub(super) fn spawn_visuals(world: &mut World, ent: Entity) {
-    let Some(shape) = world.get::<CanvasShape>(ent).or_else(|| {
-        world
-            .get::<super::future::FutureShape>(ent)
-            .map(|s| &s.shape)
-    }) else {
+fn spawn_visuals(world: &mut World, ent: Entity) {
+    let Some(shape) = world.get::<CanvasShape>(ent) else {
         return;
     };
     let size = shape.size;
@@ -514,7 +503,7 @@ pub(super) fn spawn_visuals(world: &mut World, ent: Entity) {
 }
 fn on_shape_drag_start(
     drag_start: On<PointerDragStart>,
-    locked: Query<(), With<InheritedStep>>,
+    locked: Query<(), With<InheritedBoard>>,
     mut drag_state: ResMut<super::action::DragState>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
@@ -560,7 +549,7 @@ fn on_shape_drag(
     drag: On<PointerDrag>,
     mode: Res<CanvasToolMode>,
     modal_guard: ActiveModalGuard,
-    query: Query<&CanvasShape, Without<InheritedStep>>,
+    query: Query<&CanvasShape, Without<InheritedBoard>>,
     mut commands: Commands,
 ) {
     if modal_guard.is_any_open() || *mode != CanvasToolMode::SelectAndDrag {

@@ -3,7 +3,7 @@ use super::{
     CanvasShape,
     action::{
         DragState, History,
-        boards::{Boards, Kind},
+        boards::Boards,
     },
 };
 use bevy::prelude::*;
@@ -48,9 +48,9 @@ pub(super) fn restore(
 
     let layout = saved.as_deref().map(Layout::decode).unwrap_or_default();
     layout.apply(&mut shapes);
-    if boards.kind == Some(Kind::Steps) {
+    if boards.kind.is_some() {
         boards
-            .step_positions
+            .board_positions
             .extend(layout.0.iter().filter_map(|(id, xyz)| {
                 let pos = Vec3::from_array(*xyz);
                 pos.is_finite().then(|| (id.clone(), pos))
@@ -75,8 +75,8 @@ pub(super) fn save(
         .iter()
         .map(|(s, t)| (s.id.clone(), t.translation.to_array()))
         .collect();
-    if boards.kind == Some(Kind::Steps) && boards.active < boards.pages.len() {
-        for (id, pos) in &boards.step_positions {
+    if boards.kind.is_some() && boards.active < boards.pages.len() {
+        for (id, pos) in &boards.board_positions {
             positions
                 .entry(id.clone())
                 .or_insert_with(|| pos.to_array());
@@ -124,37 +124,43 @@ mod tests {
     }
 
     #[test]
-    fn earlier_steps_keep_later_shapes_in_saved_layout() {
-        use crate::canvas::action::boards::Edit;
-        let mut w = scene();
-        w.init_resource::<Layout>();
-        let mut last = Schedule::default();
-        last.add_systems(save);
-        last.run(&mut w);
-        CanvasAction::Import(
-            import::parse("a: A\nsteps: {first: {b: B}; second: {c: C}}").unwrap(),
-        )
-        .apply(&mut w);
-        CanvasAction::Board(Edit::Select(2)).apply(&mut w);
-        let from = w
-            .query::<(&CanvasShape, &Transform)>()
-            .iter(&w)
-            .find(|(s, _)| s.id == "c")
-            .unwrap()
-            .1
-            .translation
-            .truncate();
-        let to = Vec2::new(220., -75.);
-        CanvasAction::Move {
-            id: "c".into(),
-            from,
-            to,
+    fn earlier_boards_keep_later_shapes_in_saved_layout() {
+        use crate::canvas::action::boards::{Edit, Kind};
+        for kind in Kind::ALL {
+            let mut w = scene();
+            w.init_resource::<Layout>();
+            let mut last = Schedule::default();
+            last.add_systems(save);
+            last.run(&mut w);
+            let keyword = kind.keyword();
+            CanvasAction::Import(
+                import::parse(&format!(
+                    "a: A\n{keyword}: {{first: {{b: B}}; second: {{c: C}}}}"
+                ))
+                .unwrap(),
+            )
+            .apply(&mut w);
+            CanvasAction::Board(Edit::Select(2)).apply(&mut w);
+            let from = w
+                .query::<(&CanvasShape, &Transform)>()
+                .iter(&w)
+                .find(|(s, _)| s.id == "c")
+                .unwrap()
+                .1
+                .translation
+                .truncate();
+            let to = Vec2::new(220., -75.);
+            CanvasAction::Move {
+                id: "c".into(),
+                from,
+                to,
+            }
+            .apply(&mut w);
+            CanvasAction::Board(Edit::Select(0)).apply(&mut w);
+            last.run(&mut w);
+            let saved = &w.resource::<Layout>().0;
+            assert_eq!(Vec3::from_array(saved["c"]).truncate(), to);
         }
-        .apply(&mut w);
-        CanvasAction::Board(Edit::Select(0)).apply(&mut w);
-        last.run(&mut w);
-        let saved = &w.resource::<Layout>().0;
-        assert_eq!(Vec3::from_array(saved["c"]).truncate(), to);
     }
 
     #[test]

@@ -17,11 +17,11 @@ pub(crate) fn update_and_draw_canvas_arrows(
     editor_q: Query<&ArrowEditorWindow>,
     arrows: Query<(
         Entity,
-        AnyOf<(&CanvasArrow, &crate::canvas::future::FutureArrow)>,
+        &CanvasArrow,
         &ArrowHeadVisual,
         &ArrowLabelVisual,
         &ArrowLineVisual,
-        Has<crate::canvas::action::boards::InheritedStep>,
+        Has<crate::canvas::action::boards::InheritedBoard>,
     )>,
     shapes: Query<(&Transform, &CanvasShape)>,
     mut visuals: Query<
@@ -118,9 +118,6 @@ pub(crate) fn update_and_draw_canvas_arrows(
     };
 
     for (arrow_ent, arrow, head_vis, lbl_vis, line_vis, inherited) in &arrows {
-        let Some(arrow) = arrow.0.or_else(|| arrow.1.map(|a| &a.0)) else {
-            continue;
-        };
         let is_selected = selected_arrow == Some(arrow_ent);
         let hovered = hover.arrow == Some(arrow_ent);
         if hovered && !deleting {

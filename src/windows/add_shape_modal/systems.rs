@@ -32,7 +32,7 @@ pub(super) fn on_create_shape(
     modal_id_input_q: Query<&ImeInputBox, With<AddShapeIdInput>>,
     modal_icon_input_q: Query<&ImeInputBox, With<AddShapeIconInput>>,
     shapes_q: Query<&CanvasShape>,
-    future: Query<&crate::canvas::future::FutureShape>,
+    boards: Res<crate::canvas::action::boards::Boards>,
     mut node_queries: ParamSet<(
         Query<(&mut Text, &mut Node), With<AddShapeErrorText>>,
         Query<(&mut Node, &DropdownPortal)>,
@@ -60,7 +60,7 @@ pub(super) fn on_create_shape(
         return;
     }
 
-    if shapes_q.iter().any(|s| s.id == clean_id) || future.iter().any(|s| s.shape.id == clean_id) {
+    if shapes_q.iter().any(|s| s.id == clean_id) || boards.conflicts_with_descendant(&clean_id) {
         if let Ok((mut t, mut n)) = node_queries.p0().single_mut() {
             t.0 = format!("ID \"{clean_id}\" already exists.");
             n.display = Display::Flex;

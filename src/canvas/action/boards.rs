@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 /// Canvas-only lock. Inherited shapes remain valid connection endpoints.
 #[derive(Component)]
-pub(crate) struct InheritedStep;
+pub(crate) struct InheritedBoard;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -12,6 +12,8 @@ pub enum Kind {
     Steps,
 }
 impl Kind {
+    pub const ALL: [Self; 3] = [Self::Layers, Self::Scenarios, Self::Steps];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Layers => "Layers",
@@ -19,12 +21,23 @@ impl Kind {
             Self::Steps => "Steps",
         }
     }
+
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Layers => "layers",
+            Self::Scenarios => "scenarios",
+            Self::Steps => "steps",
+        }
+    }
+
+    pub fn from_keyword(keyword: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.keyword() == keyword)
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub name: String,
     code: String,
-    positions: HashMap<String, Vec3>,
 }
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct Boards {
@@ -34,8 +47,8 @@ pub struct Boards {
     base: Page,
     inherited: Vec<String>,
     origins: HashMap<String, usize>,
-    // All steps share the same canvas coordinates.
-    pub(in crate::canvas) step_positions: HashMap<String, Vec3>,
+    // All board pages share the same canvas coordinates.
+    pub(in crate::canvas) board_positions: HashMap<String, Vec3>,
 }
 #[derive(Clone)]
 pub enum Edit {
@@ -50,12 +63,12 @@ pub enum Edit {
 }
 
 impl Boards {
-    pub(in crate::canvas) fn step_sources(&self) -> impl Iterator<Item = &str> {
+    pub(in crate::canvas) fn page_sources(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.base.code.as_str()).chain(self.pages.iter().map(|p| p.code.as_str()))
     }
 
     pub fn locked(&self, id: &str) -> bool {
-        self.kind == Some(Kind::Steps) && self.origins.contains_key(id)
+        self.kind.is_some() && self.origins.contains_key(id)
     }
 
     pub fn shape_board(&self, id: &str) -> usize {
@@ -92,15 +105,23 @@ impl Boards {
             &mut self.pages[self.active - 1]
         }
     }
+    pub fn conflicts_with_descendant(&self, id: &str) -> bool {
+        let pages = match self.kind {
+            Some(Kind::Steps) => &self.pages[self.active..],
+            Some(Kind::Scenarios) if self.active == 0 => &self.pages[..],
+            _ => return false,
+        };
+        !pages.is_empty() && import::has_shape_id(pages.iter().map(|p| p.code.as_str()), id)
+    }
+
     fn parents(&self) -> Vec<&Page> {
-        if self.active == 0 || self.kind == Some(Kind::Layers) {
-            return vec![];
+        match (self.kind, self.active) {
+            (_, 0) | (Some(Kind::Layers), _) | (None, _) => vec![],
+            (Some(Kind::Scenarios), _) => vec![&self.base],
+            (Some(Kind::Steps), i) => std::iter::once(&self.base)
+                .chain(&self.pages[..i - 1])
+                .collect(),
         }
-        let mut pages = vec![&self.base];
-        if self.kind == Some(Kind::Steps) {
-            pages.extend(&self.pages[..self.active - 1]);
-        }
-        pages
     }
     pub fn preview(&self) -> String {
         let mut pages = self.parents();
@@ -118,7 +139,7 @@ impl Boards {
     pub fn source(&self) -> String {
         let mut code = self.base.code.clone();
         if let Some(kind) = self.kind {
-            code.push_str(&format!("\n{}: {{\n", kind.label().to_lowercase()));
+            code.push_str(&format!("\n{}: {{\n", kind.keyword()));
             for page in &self.pages {
                 code.push_str(&format!("  \"{}\": {{\n", page.name));
                 for line in page.code.lines() {
@@ -173,14 +194,12 @@ impl Boards {
         let mut base = Vec::new();
         let mut original_base = None;
         for line in import::statements(source) {
-            let kind = match line.split_once(':').map(|(k, _)| k.trim()) {
-                Some("steps") => Kind::Steps,
-                Some("scenarios") => Kind::Scenarios,
-                Some("layers") => Kind::Layers,
-                _ => {
-                    base.push(line);
-                    continue;
-                }
+            let Some(kind) = line
+                .split_once(':')
+                .and_then(|(k, _)| Kind::from_keyword(k.trim()))
+            else {
+                base.push(line);
+                continue;
             };
             // Preserve the exact Base text when loading our own trailing board block.
             if let Some((prefix, _)) = source
@@ -208,7 +227,6 @@ impl Boards {
                 b.pages.push(Page {
                     name,
                     code: code.trim().into(),
-                    ..default()
                 });
             }
         }
@@ -216,8 +234,8 @@ impl Boards {
             return None;
         }
         b.base.code = original_base.unwrap_or_else(|| base.join("\n"));
-        if b.kind == Some(Kind::Steps) {
-            b.step_positions = import::step_positions(b.step_sources()).unwrap_or_default();
+        if b.kind != Some(Kind::Layers) {
+            b.board_positions = import::board_positions(b.page_sources()).unwrap_or_default();
         }
         Some(b)
     }
@@ -241,27 +259,6 @@ impl Boards {
 
     pub(crate) fn base_code(&self) -> &str {
         &self.base.code
-    }
-}
-
-pub(super) fn inherited_delete(world: &World, action: &CanvasAction) -> bool {
-    let Some(b) = world.get_resource::<Boards>() else {
-        return false;
-    };
-    if b.kind == Some(Kind::Steps) || b.inherited.is_empty() {
-        return false;
-    }
-    let Some(graph) = import::parse_page(&b.inherited.join("\n")) else {
-        return false;
-    };
-    match action {
-        CanvasAction::DeleteShape(e) => world
-            .get::<CanvasShape>(*e)
-            .is_some_and(|s| graph.contains_shape(&s.id)),
-        CanvasAction::DeleteArrow(e) => world
-            .get::<CanvasArrow>(*e)
-            .is_some_and(|a| graph.contains_arrow(a)),
-        _ => false,
     }
 }
 
@@ -292,39 +289,17 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
     if b.kind.is_none() {
         b.base.code = before.source.clone();
     }
-    b.current().positions = before
-        .shapes
-        .iter()
-        .map(|s| (s.shape.id.clone(), s.position))
-        .collect();
     let navigate = matches!(edit, Edit::Select(_));
     if !b.change(edit) {
         return;
     }
-    if b.kind == Some(Kind::Steps) || before.boards.kind == Some(Kind::Steps) {
-        // On conversion, prefer the visible layout over older per-page copies.
-        if before.boards.kind != Some(Kind::Steps) {
-            for page in std::iter::once(&b.base).chain(&b.pages) {
-                b.step_positions.extend(page.positions.clone());
-            }
-        }
-        b.step_positions.extend(
+    if b.kind.is_some() {
+        b.board_positions.extend(
             before
                 .shapes
                 .iter()
                 .map(|s| (s.shape.id.clone(), s.position)),
         );
-    }
-    if before.boards.kind == Some(Kind::Steps) && b.kind != Some(Kind::Steps) {
-        // Keep the last shared layout when returning to independent pages.
-        for page in std::iter::once(&mut b.base).chain(&mut b.pages) {
-            for (id, position) in &mut page.positions {
-                if let Some(shared) = b.step_positions.get(id) {
-                    *position = *shared;
-                }
-            }
-        }
-        b.step_positions.clear();
     }
     let reload =
         b.active != before.boards.active || (b.active != 0 && b.kind != before.boards.kind);
@@ -333,23 +308,16 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
         (b.inherited, b.origins, inherited_arrows) =
             import::parse_parents(b.parents().into_iter().map(|p| p.code.as_str()))
                 .unwrap_or_default();
-        let page = if b.active == 0 {
-            &b.base
-        } else {
-            &b.pages[b.active - 1]
-        };
         let Some(mut graph) = import::parse_page(&b.preview()) else {
             world.insert_resource(grid::GridWarning("Unable to open this board".into(), 4.));
             return;
         };
         // Parent pages are parsed first. Keep repeated local connections editable
         // even if their endpoints and style match an earlier arrow exactly.
-        if b.kind == Some(Kind::Steps) {
-            for arrow in graph.arrows.iter_mut().take(inherited_arrows) {
-                arrow.inherited_step = true;
-            }
+        for arrow in graph.arrows.iter_mut().take(inherited_arrows) {
+            arrow.inherited = true;
         }
-        // Layers have independent shapes but share the root renderer settings.
+        // Keep the root renderer settings active on child pages.
         if b.active != 0 {
             graph.vars.d2_config = import::source_vars(b.base_code())
                 .unwrap_or_default()
@@ -369,20 +337,12 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
             if b.locked(&shape.id) {
                 locked.push(entity);
             }
-            let position = match b.kind {
-                Some(Kind::Steps) => b.step_positions.get(&shape.id),
-                Some(Kind::Scenarios) => page
-                    .positions
-                    .get(&shape.id)
-                    .or_else(|| b.base.positions.get(&shape.id)),
-                _ => page.positions.get(&shape.id),
-            };
-            if let Some(pos) = position {
-                t.translation = *pos
+            if let Some(pos) = b.board_positions.get(&shape.id) {
+                t.translation = *pos;
             }
         }
         for entity in locked {
-            world.entity_mut(entity).insert(InheritedStep);
+            world.entity_mut(entity).insert(InheritedBoard);
         }
         container::fit(world);
     }
@@ -391,7 +351,7 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
     }
     write_source(world, b.source());
     if b.kind.is_none() {
-        b = default()
+        b = default();
     }
     world.insert_resource(b);
 }

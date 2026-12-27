@@ -19,10 +19,10 @@ impl CanvasDocument {
                 })
                 .collect(),
             arrows: world
-                .query::<(&CanvasArrow, Has<boards::InheritedStep>)>()
+                .query::<(&CanvasArrow, Has<boards::InheritedBoard>)>()
                 .iter(world)
-                .map(|(a, inherited_step)| ArrowData {
-                    inherited_step,
+                .map(|(a, inherited)| ArrowData {
+                    inherited,
                     ..ArrowData::from(a)
                 })
                 .collect(),
@@ -43,7 +43,7 @@ impl CanvasDocument {
                 let id = shape.id.clone();
                 let e = spawn_draggable_shape(&mut commands, position.truncate(), shape);
                 if self.boards.locked(&id) {
-                    commands.entity(e).insert(boards::InheritedStep);
+                    commands.entity(e).insert(boards::InheritedBoard);
                 }
                 ids.insert(id, e);
                 commands
@@ -69,8 +69,8 @@ impl CanvasDocument {
                         style: arrow.style,
                     },
                 );
-                if arrow.inherited_step {
-                    commands.entity(entity).insert(boards::InheritedStep);
+                if arrow.inherited {
+                    commands.entity(entity).insert(boards::InheritedBoard);
                 }
             }
         });

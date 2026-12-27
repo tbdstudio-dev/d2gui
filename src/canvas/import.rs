@@ -205,7 +205,9 @@ pub(crate) fn animation_interval(code: &str) -> u32 {
         let Some((key, rhs)) = line.split_once(':') else {
             continue;
         };
-        if matches!(key.trim(), "steps" | "scenarios") && !block(rhs).1.trim().is_empty() {
+        if super::action::boards::Kind::from_keyword(key.trim()).is_some()
+            && !block(rhs).1.trim().is_empty()
+        {
             sequence = true;
         }
         read_vars(&mut vars, key.trim(), rhs);
@@ -230,11 +232,12 @@ pub(crate) fn animation_interval(code: &str) -> u32 {
 }
 
 #[test]
-fn animation_targets_only_sequences_and_honors_explicit_timing() {
+fn animation_targets_only_non_empty_boards_and_honors_explicit_timing() {
     for code in [
         "a -> b",
         "steps: {}",
-        "layers: {sample: {a -> b}}",
+        "scenarios: {}",
+        "layers: {}",
         "a: \"steps: {x}\"",
         "# steps: {x}
 a: A",
@@ -245,6 +248,7 @@ a: A",
 steps: {first: {b -> c}}";
     assert_eq!(animation_interval(steps), 1200);
     assert_eq!(animation_interval("scenarios: {error: {a -> b}}"), 1200);
+    assert_eq!(animation_interval("layers: {sample: {a -> b}}"), 1200);
     for (value, expected) in [("0", 0), ("1500", 1500), ("800ms", 800), ("1.5s", 1500)] {
         assert_eq!(
             animation_interval(&format!(
@@ -547,7 +551,7 @@ impl Parser {
                     }
                 }
                 self.graph.arrows.push(ArrowData {
-                    inherited_step: false,
+                    inherited: false,
                     shape_ids,
                     label: (!label.is_empty()).then_some(label),
                     direction: ArrowDirection::from_d2_str(sep),
@@ -632,7 +636,7 @@ pub(super) fn parse_parents<'a>(
     ))
 }
 
-pub(super) fn step_positions<'a>(
+pub(super) fn board_positions<'a>(
     pages: impl Iterator<Item = &'a str>,
 ) -> Option<std::collections::HashMap<String, Vec3>> {
     let mut parser = Parser::default();
@@ -651,30 +655,10 @@ pub(super) fn step_positions<'a>(
     )
 }
 
-// Future objects are display-only. Parse through the active page first to
-// resolve references and distinguish new edges from already visible ones.
-pub(super) fn future_items(
-    b: &super::action::boards::Boards,
-) -> Option<(Vec<(usize, CanvasShape)>, Vec<ArrowData>)> {
-    let mut parser = Parser::default();
-    let mut future = Vec::new();
-    let mut arrows = 0;
-    for (index, code) in b.step_sources().enumerate() {
-        let start = parser.graph.shapes.len();
-        parser.scope("", code)?;
-        if index <= b.active {
-            arrows = parser.graph.arrows.len();
-        } else {
-            future.extend((start..parser.graph.shapes.len()).map(|i| (index, i)));
-        }
-    }
-    Some((
-        future
-            .into_iter()
-            .map(|(index, i)| (index, parser.graph.shapes[i].clone()))
-            .collect(),
-        parser.graph.arrows.split_off(arrows),
-    ))
+pub(super) fn has_shape_id<'a>(pages: impl Iterator<Item = &'a str>, id: &str) -> bool {
+    pages.into_iter().any(|code| {
+        parse_page(code).is_some_and(|graph| graph.shapes.iter().any(|s| s.id == id))
+    })
 }
 
 pub(super) fn parse_page(code: &str) -> Option<ParsedGraph> {
@@ -683,12 +667,6 @@ pub(super) fn parse_page(code: &str) -> Option<ParsedGraph> {
     Some(parser.graph)
 }
 impl ParsedGraph {
-    pub(super) fn contains_shape(&self, id: &str) -> bool {
-        self.shapes.iter().any(|s| s.id == id)
-    }
-    pub(super) fn contains_arrow(&self, arrow: &CanvasArrow) -> bool {
-        self.arrows.contains(&ArrowData::from(arrow))
-    }
     pub(super) fn statements(&self) -> Vec<String> {
         let arrows = self
             .arrows
@@ -755,7 +733,7 @@ pub(crate) fn spawn_import(
         let pos = positions.get(&id).copied().unwrap_or(Vec2::new(x, y));
         let location = boards
             .as_ref()
-            .and_then(|b| b.step_positions.get(&id))
+            .and_then(|b| b.board_positions.get(&id))
             .copied()
             .unwrap_or(pos.extend(z));
         let ent = spawn_draggable_shape(commands, location.truncate(), shape);
@@ -769,7 +747,7 @@ pub(crate) fn spawn_import(
         commands.insert_resource(b);
     }
     for ArrowData {
-        inherited_step,
+        inherited,
         shape_ids: ids,
         label,
         direction,
@@ -799,10 +777,10 @@ pub(crate) fn spawn_import(
                     style,
                 },
             );
-            if inherited_step {
+            if inherited {
                 commands
                     .entity(entity)
-                    .insert(super::action::boards::InheritedStep);
+                    .insert(super::action::boards::InheritedBoard);
             }
         }
     }

@@ -237,7 +237,7 @@ fn refresh(
                         c.trigger(Dialog::Clear)
                     }
                 });
-                for k in [Kind::Layers, Kind::Scenarios, Kind::Steps] {
+                for k in Kind::ALL {
                     spawn_dropdown_option(menu, k.label(), move |c| {
                         if current.is_none() {
                             c.trigger(Dialog::Add(k))

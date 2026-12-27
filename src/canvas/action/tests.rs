@@ -966,23 +966,25 @@ fn board_source_edits_are_not_overwritten() {
 #[test]
 fn inherited_deletion_does_not_desync_the_canvas() {
     use boards::{Edit::*, Kind::*};
-    let mut w = setup();
-    Import(import::parse("a -> b").unwrap()).apply(&mut w);
-    Board(Add(Scenarios, "One".into())).apply(&mut w);
-    let a = shape(&mut w, "a").0;
-    let arrow = w
-        .query_filtered::<Entity, With<CanvasArrow>>()
-        .single(&w)
-        .unwrap();
-    DeleteArrow(arrow).apply(&mut w);
-    DeleteShape(a).apply(&mut w);
-    check_arrow(&mut w, &["a", "b"]);
-    Undo.apply(&mut w);
-    assert_eq!(w.resource::<boards::Boards>().kind, None);
+    for kind in [Steps, Scenarios] {
+        let mut w = setup();
+        Import(import::parse("a -> b").unwrap()).apply(&mut w);
+        Board(Add(kind, "One".into())).apply(&mut w);
+        let a = shape(&mut w, "a").0;
+        let arrow = w
+            .query_filtered::<Entity, With<CanvasArrow>>()
+            .single(&w)
+            .unwrap();
+        DeleteArrow(arrow).apply(&mut w);
+        DeleteShape(a).apply(&mut w);
+        check_arrow(&mut w, &["a", "b"]);
+        Undo.apply(&mut w);
+        assert_eq!(w.resource::<boards::Boards>().kind, None);
+    }
 }
 
 #[test]
-fn steps_share_positions_but_only_the_owner_can_move_shapes() {
+fn boards_share_positions_but_only_the_owner_can_move_shapes() {
     use boards::{Edit::*, Kind::*};
     let mut w = setup();
     Import(import::parse("a: A").unwrap()).apply(&mut w);
@@ -1037,10 +1039,31 @@ fn steps_share_positions_but_only_the_owner_can_move_shapes() {
     assert_eq!(shape(&mut w, "a").1, Vec2::X);
     assert_eq!(shape(&mut w, "b").1, to);
     assert_eq!(w.resource::<D2SourceState>().code, source);
+
+    // Scenarios also lock Base shapes while keeping Base coordinates shared.
+    Board(Convert(Scenarios)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
+    Move {
+        id: "a".into(),
+        from: Vec2::X,
+        to: Vec2::Y,
+    }
+    .apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, Vec2::X);
+    Board(Select(0)).apply(&mut w);
+    Move {
+        id: "a".into(),
+        from: Vec2::X,
+        to: Vec2::new(40., -20.),
+    }
+    .apply(&mut w);
+    Board(Select(1)).apply(&mut w);
+    assert_eq!(shape(&mut w, "a").1, Vec2::new(40., -20.));
+    assert_eq!(shape(&mut w, "b").1, to);
 }
 
 #[test]
-fn step_headers_keep_their_origin_color() {
+fn board_headers_keep_their_origin_color() {
     use boards::{Boards, Edit::*, Kind::*};
     let mut w = setup();
     Import(import::parse("a: A\nsteps: {one: {b: B}; two: {c: C}}").unwrap()).apply(&mut w);
@@ -1061,12 +1084,16 @@ fn step_headers_keep_their_origin_color() {
         assert_eq!(materials.get(&mat.0).unwrap().color, Boards::color(origin));
     }
     Board(Convert(Scenarios)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 2);
     assert_eq!(w.resource::<Boards>().shape_board("a"), 0);
     assert_eq!(w.resource::<Boards>().shape_board("c"), 2);
     Board(Convert(Layers)).apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().single(&w).unwrap().id, "c");
     assert_eq!(w.resource::<Boards>().shape_board("c"), 2);
     Undo.apply(&mut w);
+    assert_eq!(w.resource::<Boards>().kind, Some(Scenarios));
     assert_eq!(w.resource::<Boards>().shape_board("a"), 0);
+    assert_eq!(w.resource::<Boards>().shape_board("c"), 2);
 }
 
 #[test]
@@ -1111,47 +1138,56 @@ fn child_toolbar_updates_document_config_without_copying_it_to_boards() {
 }
 
 #[test]
-fn all_steps_stay_visible_but_only_the_active_page_is_editable() {
-    use boards::{Edit::*, InheritedStep};
-    use future::{FutureArrow, FutureShape};
+fn board_pages_dim_parents_hide_non_parents_and_lock_inherited_items() {
+    use boards::{Edit::*, InheritedBoard};
+
+    // Steps: earlier pages are dimmed & locked, current page is editable, later pages are hidden.
     let mut w = setup();
     w.init_resource::<arrow::ArrowRoutes>();
     let mut redraw = Schedule::default();
-    redraw.add_systems((future::sync, arrow::route_arrows, shape::sync_board_colors).chain());
+    redraw.add_systems((arrow::route_arrows, shape::sync_board_colors).chain());
     Import(import::parse("a: A\nsteps: {first: {b: B; a -> b}; second: {c: C; b -> c}}").unwrap())
         .apply(&mut w);
     let original = w.resource::<D2SourceState>().code.clone();
     for i in [0, 1, 2, 1, 0, 2] {
         Board(Select(i)).apply(&mut w);
         redraw.run(&mut w);
-        assert_eq!(w.query::<&FutureShape>().iter(&w).count(), 2 - i);
-        assert_eq!(w.query::<&FutureArrow>().iter(&w).count(), 2 - i);
-        assert_eq!(w.query::<&arrow::ArrowHeadVisual>().iter(&w).count(), 2);
+        assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), i + 1);
+        assert_eq!(w.query::<&CanvasArrow>().iter(&w).count(), i);
         assert_eq!(
-            w.query_filtered::<&CanvasShape, Without<InheritedStep>>()
+            w.query_filtered::<&CanvasShape, Without<InheritedBoard>>()
                 .iter(&w)
                 .count(),
             1
         );
         assert_eq!(
-            w.query_filtered::<&CanvasArrow, Without<InheritedStep>>()
+            w.query_filtered::<&CanvasArrow, Without<InheritedBoard>>()
                 .iter(&w)
                 .count(),
             usize::from(i > 0)
         );
-        assert_eq!(w.query::<&shape::ShapeHeader>().iter(&w).count(), 3);
         assert_eq!(
             w.query_filtered::<&Sprite, With<ChildOf>>()
                 .iter(&w)
                 .count(),
-            2
+            i
         );
         assert_eq!(w.resource::<D2SourceState>().code, original);
     }
+    // Cannot add a shape whose ID already exists in a later step.
+    Board(Select(0)).apply(&mut w);
+    AddShape {
+        shape: CanvasShape::new("c".into(), "Dup".into(), default()),
+        position: Vec2::ZERO,
+    }
+    .apply(&mut w);
+    assert_eq!(w.query::<&CanvasShape>().iter(&w).count(), 1);
+
+    Board(Select(2)).apply(&mut w);
     let a = shape(&mut w, "a").0;
     let b = shape(&mut w, "b").0;
     let arrow = w
-        .query_filtered::<Entity, (With<CanvasArrow>, With<InheritedStep>)>()
+        .query_filtered::<Entity, (With<CanvasArrow>, With<InheritedBoard>)>()
         .single(&w)
         .unwrap();
     let mut changed = w.get::<CanvasShape>(a).unwrap().clone();
@@ -1173,7 +1209,7 @@ fn all_steps_stay_visible_but_only_the_active_page_is_editable() {
     ])
     .apply(&mut w);
     assert_eq!(
-        w.query_filtered::<&CanvasArrow, Without<InheritedStep>>()
+        w.query_filtered::<&CanvasArrow, Without<InheritedBoard>>()
             .iter(&w)
             .count(),
         2
@@ -1181,11 +1217,72 @@ fn all_steps_stay_visible_but_only_the_active_page_is_editable() {
     Undo.apply(&mut w);
     Redo.apply(&mut w);
     assert_eq!(
-        w.query_filtered::<&CanvasArrow, With<InheritedStep>>()
+        w.query_filtered::<&CanvasArrow, With<InheritedBoard>>()
             .iter(&w)
             .count(),
         1
     );
     let restored = shape(&mut w, "a").0;
-    assert!(w.get::<InheritedStep>(restored).is_some());
+    assert!(w.get::<InheritedBoard>(restored).is_some());
+
+    // Scenarios: Base is dimmed & locked on every scenario, sibling scenarios are hidden.
+    let mut w = setup();
+    w.init_resource::<arrow::ArrowRoutes>();
+    let mut redraw = Schedule::default();
+    redraw.add_systems((arrow::route_arrows, shape::sync_board_colors).chain());
+    Import(
+        import::parse("a: A\nscenarios: {first: {b: B; a -> b}; second: {c: C; a -> c}}").unwrap(),
+    )
+    .apply(&mut w);
+    for (i, expected_ids, locked_count) in [
+        (0, vec!["a"], 0),
+        (1, vec!["a", "b"], 1),
+        (2, vec!["a", "c"], 1),
+    ] {
+        Board(Select(i)).apply(&mut w);
+        redraw.run(&mut w);
+        let mut ids: Vec<_> = w
+            .query::<&CanvasShape>()
+            .iter(&w)
+            .map(|s| s.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, expected_ids);
+        assert_eq!(
+            w.query_filtered::<&CanvasShape, With<InheritedBoard>>()
+                .iter(&w)
+                .count(),
+            locked_count
+        );
+        assert_eq!(
+            w.query_filtered::<&Sprite, With<ChildOf>>()
+                .iter(&w)
+                .count(),
+            locked_count
+        );
+    }
+
+    // Layers: completely independent pages, no inherited or dimmed items.
+    let mut w = setup();
+    w.init_resource::<arrow::ArrowRoutes>();
+    let mut redraw = Schedule::default();
+    redraw.add_systems((arrow::route_arrows, shape::sync_board_colors).chain());
+    Import(import::parse("a: A\nlayers: {first: {b: B}; second: {c: C}}").unwrap()).apply(&mut w);
+    for (i, expected_id) in [(0, "a"), (1, "b"), (2, "c")] {
+        Board(Select(i)).apply(&mut w);
+        redraw.run(&mut w);
+        assert_eq!(w.query::<&CanvasShape>().single(&w).unwrap().id, expected_id);
+        assert_eq!(
+            w.query_filtered::<&CanvasShape, With<InheritedBoard>>()
+                .iter(&w)
+                .count(),
+            0
+        );
+        assert_eq!(
+            w.query_filtered::<&Sprite, With<ChildOf>>()
+                .iter(&w)
+                .count(),
+            0
+        );
+    }
 }
