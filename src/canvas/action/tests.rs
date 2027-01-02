@@ -68,14 +68,14 @@ fn preview_cancel_save_and_branch() {
     s.label = "first".into();
     PreviewShape(e, s.clone()).apply(&mut w);
     Cancel.apply(&mut w);
-    assert_eq!(w.resource::<History>().undo.len(), 1);
+    assert_eq!(w.resource::<History>().cursor, 1);
     let (e, _) = shape(&mut w, "a");
     assert_eq!(w.get::<CanvasShape>(e).unwrap().label, "original");
     PreviewShape(e, s.clone()).apply(&mut w);
     s.label = "second".into();
     PreviewShape(e, s).apply(&mut w);
     Save.apply(&mut w);
-    assert_eq!(w.resource::<History>().undo.len(), 2);
+    assert_eq!(w.resource::<History>().cursor, 2);
     Undo.apply(&mut w);
     assert!(w.resource::<D2SourceState>().code.contains("original"));
     Layout(LayoutSettings {
@@ -83,7 +83,7 @@ fn preview_cancel_save_and_branch() {
         ..default()
     })
     .apply(&mut w);
-    assert!(w.resource::<History>().redo.is_empty());
+    assert!(!w.resource::<History>().can_redo());
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn drag_events_commit_once_and_shortcuts_restore_position() {
             distance: delta * i as f32,
         });
     }
-    assert_eq!(w.resource::<History>().undo.len(), 1);
+    assert_eq!(w.resource::<History>().cursor, 1);
     w.trigger(PointerDragEnd {
         entity,
         pointer,
@@ -178,7 +178,7 @@ fn drag_events_commit_once_and_shortcuts_restore_position() {
         distance: delta * 4.,
     });
     w.flush();
-    assert_eq!(w.resource::<History>().undo.len(), 2);
+    assert_eq!(w.resource::<History>().cursor, 2);
     let to = from + Vec2::new(20., -32.);
     assert_eq!(shape(&mut w, "a").1, to);
     let mut keys = ButtonInput::default();
@@ -1138,7 +1138,9 @@ fn child_toolbar_updates_document_config_without_copying_it_to_boards() {
         Theme(0).apply(&mut w);
         Board(Select(0)).apply(&mut w);
         let code = &w.resource::<D2SourceState>().code;
-        assert!(!code.contains("theme:") && !code.contains("theme-id:") && !code.contains("sketch:"));
+        assert!(
+            !code.contains("theme:") && !code.contains("theme-id:") && !code.contains("sketch:")
+        );
         assert!(code.contains("b: "));
     }
 }
@@ -1277,7 +1279,10 @@ fn board_pages_dim_parents_hide_non_parents_and_lock_inherited_items() {
     for (i, expected_id) in [(0, "a"), (1, "b"), (2, "c")] {
         Board(Select(i)).apply(&mut w);
         redraw.run(&mut w);
-        assert_eq!(w.query::<&CanvasShape>().single(&w).unwrap().id, expected_id);
+        assert_eq!(
+            w.query::<&CanvasShape>().single(&w).unwrap().id,
+            expected_id
+        );
         assert_eq!(
             w.query_filtered::<&CanvasShape, With<InheritedBoard>>()
                 .iter(&w)
@@ -1291,4 +1296,344 @@ fn board_pages_dim_parents_hide_non_parents_and_lock_inherited_items() {
             0
         );
     }
+}
+
+#[test]
+fn identical_arrows_restore_one_occurrence_per_step() {
+    let mut w = setup();
+    Import(import::parse("a -> b\na -> b").unwrap()).apply(&mut w);
+    let original = CanvasDocument::capture(&mut w);
+    assert_eq!(original.arrows.len(), 2);
+    assert_eq!(original.arrows[0], original.arrows[1]);
+    for count in [1, 0] {
+        let entity = w
+            .query_filtered::<Entity, With<CanvasArrow>>()
+            .iter(&w)
+            .next()
+            .unwrap();
+        DeleteArrow(entity).apply(&mut w);
+        assert_eq!(CanvasDocument::capture(&mut w).arrows.len(), count);
+    }
+    for _ in 0..3 {
+        Undo.apply(&mut w);
+        check_arrow(&mut w, &["a", "b"]);
+        Undo.apply(&mut w);
+        assert_eq!(CanvasDocument::capture(&mut w), original);
+        Redo.apply(&mut w);
+        check_arrow(&mut w, &["a", "b"]);
+        Redo.apply(&mut w);
+        assert!(CanvasDocument::capture(&mut w).arrows.is_empty());
+    }
+}
+
+#[test]
+fn handwritten_source_survives_cursor_changes_and_branching() {
+    let mut w = setup();
+    Import(import::parse("a: A").unwrap()).apply(&mut w);
+    let handwritten = "# 手寫註解 🦀\na:   A\n";
+    write_source(&mut w, handwritten.to_owned());
+    Theme(3).apply(&mut w);
+    let themed = CanvasDocument::capture(&mut w);
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, handwritten);
+    Undo.apply(&mut w);
+    Redo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, handwritten);
+    Redo.apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), themed);
+    Undo.apply(&mut w);
+    ToggleSketch.apply(&mut w);
+    assert!(!w.resource::<History>().can_redo());
+    Undo.apply(&mut w);
+    assert_eq!(w.resource::<D2SourceState>().code, handwritten);
+}
+
+#[test]
+fn history_eviction_keeps_the_last_hundred_moves_reversible() {
+    let mut w = setup();
+    Import(import::parse("a: A").unwrap()).apply(&mut w);
+    let (entity, origin) = shape(&mut w, "a");
+    for n in 0..105 {
+        Move {
+            id: "a".into(),
+            from: origin + Vec2::X * n as f32,
+            to: origin + Vec2::X * (n + 1) as f32,
+        }
+        .apply(&mut w);
+    }
+    for _ in 0..110 {
+        Undo.apply(&mut w);
+    }
+    assert_eq!(shape(&mut w, "a"), (entity, origin + Vec2::X * 5.));
+    for _ in 0..110 {
+        Redo.apply(&mut w);
+    }
+    assert_eq!(shape(&mut w, "a"), (entity, origin + Vec2::X * 105.));
+}
+
+#[test]
+fn deleting_a_container_is_one_reversible_edit_including_parallel_connections() {
+    let mut w = setup();
+    Import(import::parse("outer: {left; group: {a; b; a -> b}; right}\nouter.group -> client\nouter.group -> client\nclient -> outer.group.a").unwrap()).apply(&mut w);
+    let survivors =
+        ["left", "right", "outer", "a", "b", "client"].map(|id| (id, shape(&mut w, id).0));
+    let state = |w: &mut World| {
+        let mut doc = CanvasDocument::capture(w);
+        doc.shapes.sort_by(|a, b| a.shape.id.cmp(&b.shape.id));
+        doc.arrows.sort_by(|a, b| a.shape_ids.cmp(&b.shape_ids));
+        doc
+    };
+    let original = state(&mut w);
+    assert_eq!(original.arrows.len(), 4);
+    let group = shape(&mut w, "group").0;
+    DeleteShape(group).apply(&mut w);
+    let deleted = state(&mut w);
+    assert_eq!(deleted.arrows.len(), 2);
+    assert_eq!(
+        w.get::<CanvasShape>(survivors[3].1)
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("outer")
+    );
+    for _ in 0..3 {
+        Undo.apply(&mut w);
+        assert_eq!(state(&mut w), original);
+        for arrow in w.query::<&CanvasArrow>().iter(&w) {
+            for node in &arrow.nodes {
+                assert_eq!(w.get::<CanvasShape>(node.entity).unwrap().id, node.shape_id);
+            }
+        }
+        Redo.apply(&mut w);
+        assert_eq!(state(&mut w), deleted);
+        for (id, entity) in survivors {
+            assert_eq!(shape(&mut w, id).0, entity);
+        }
+    }
+}
+
+#[test]
+fn shape_preview_and_history_keep_the_live_entities_on_a_board() {
+    let mut w = setup();
+    Import(import::parse("a: A\nlayers: {first: {b: B; c: C; b -> c}}").unwrap()).apply(&mut w);
+    Board(boards::Edit::Select(1)).apply(&mut w);
+    let b = shape(&mut w, "b").0;
+    let c = shape(&mut w, "c").0;
+    let before = CanvasDocument::capture(&mut w);
+    let mut changed = w.get::<CanvasShape>(b).unwrap().clone();
+    changed.label = "新名稱".into();
+    PreviewShape(b, changed.clone()).apply(&mut w);
+    Cancel.apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), before);
+    PreviewShape(b, changed).apply(&mut w);
+    Save.apply(&mut w);
+    let after = CanvasDocument::capture(&mut w);
+    assert_ne!(after.source, before.source);
+    Undo.apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), before);
+    Redo.apply(&mut w);
+    assert_eq!(CanvasDocument::capture(&mut w), after);
+    assert_eq!(shape(&mut w, "b").0, b);
+    assert_eq!(shape(&mut w, "c").0, c);
+}
+
+#[test]
+fn recoloring_one_parallel_arrow_needs_no_document_capture() {
+    let mut w = setup();
+    Import(import::parse("a -> b\na -> b").unwrap()).apply(&mut w);
+    let captures = document_io::CAPTURES.get();
+    let entity = w
+        .query_filtered::<Entity, With<CanvasArrow>>()
+        .iter(&w)
+        .last()
+        .unwrap();
+    let original = w.get::<CanvasArrow>(entity).unwrap().clone();
+    let mut edited = original.clone();
+    edited.style.stroke = Some("#336699".into());
+    PreviewArrow(entity, edited.clone()).apply(&mut w);
+    Cancel.apply(&mut w);
+    assert_eq!(w.get::<CanvasArrow>(entity), Some(&original));
+    PreviewArrow(entity, edited.clone()).apply(&mut w);
+    edited.style.stroke = Some("#ff0000".into());
+    PreviewArrow(entity, edited.clone()).apply(&mut w);
+    Save.apply(&mut w);
+    let count = |w: &mut World, wanted: &CanvasArrow| {
+        w.query::<&CanvasArrow>()
+            .iter(w)
+            .filter(|a| *a == wanted)
+            .count()
+    };
+    for _ in 0..3 {
+        Undo.apply(&mut w);
+        assert_eq!(count(&mut w, &original), 2);
+        Redo.apply(&mut w);
+        assert_eq!(count(&mut w, &original), 1);
+        assert_eq!(count(&mut w, &edited), 1);
+    }
+    let e = w
+        .query::<(Entity, &CanvasArrow)>()
+        .iter(&w)
+        .find(|(_, a)| *a == &edited)
+        .unwrap()
+        .0;
+    PreviewArrow(e, original.clone()).apply(&mut w);
+    DeleteArrow(e).apply(&mut w);
+    assert_eq!(count(&mut w, &original), 1);
+    Undo.apply(&mut w);
+    assert_eq!(count(&mut w, &edited), 1);
+    assert_eq!(document_io::CAPTURES.get(), captures);
+}
+
+#[test]
+fn arrow_history_distinguishes_local_and_inherited_duplicates() {
+    use boards::{Edit::Select, InheritedBoard};
+    let mut w = setup();
+    Import(import::parse("a -> b\nsteps: {first: {a -> b}}").unwrap()).apply(&mut w);
+    Board(Select(1)).apply(&mut w);
+    let inherited = w
+        .query_filtered::<Entity, (With<CanvasArrow>, With<InheritedBoard>)>()
+        .single(&w)
+        .unwrap();
+    let local = w
+        .query_filtered::<Entity, (With<CanvasArrow>, Without<InheritedBoard>)>()
+        .single(&w)
+        .unwrap();
+    let original = w.get::<CanvasArrow>(inherited).unwrap().clone();
+    let mut changed = original.clone();
+    changed.label = Some("local".into());
+    PreviewArrow(local, changed.clone()).apply(&mut w);
+    Save.apply(&mut w);
+    Undo.apply(&mut w);
+    Redo.apply(&mut w);
+    assert_eq!(w.get::<CanvasArrow>(inherited), Some(&original));
+    assert_eq!(w.get::<CanvasArrow>(local), Some(&changed));
+}
+
+#[test]
+fn settings_round_trip_without_captures_on_canvas_and_child_board() {
+    for child in [false, true] {
+        let mut w = setup();
+        let source = if child {
+            "root: A\nlayers: {first: {a -> b}}"
+        } else {
+            "a -> b"
+        };
+        Import(import::parse(source).unwrap()).apply(&mut w);
+        if child {
+            Board(boards::Edit::Select(1)).apply(&mut w);
+        }
+        let entity = shape(&mut w, "a").0;
+        let state = |w: &mut World| {
+            (
+                w.query::<&LayoutSettings>().iter(w).next().copied(),
+                w.query::<&CanvasVars>().iter(w).next().cloned(),
+                w.resource::<D2SourceState>().code.clone(),
+                w.resource::<boards::Boards>().clone(),
+            )
+        };
+        let start = w.resource::<History>().cursor;
+        let captures = document_io::CAPTURES.get();
+        let mut states = vec![state(&mut w)];
+        for action in [
+            Variable(vars::VariableEdit::Add(D2Var::new("accent", "blue"))),
+            Layout(LayoutSettings {
+                direction: Some(D2Direction::Right),
+                ..default()
+            }),
+            Theme(3),
+            Engine(Some(D2LayoutEngine::Elk)),
+            ToggleSketch,
+        ] {
+            action.apply(&mut w);
+            assert_eq!(w.resource::<History>().cursor, start + states.len());
+            states.push(state(&mut w));
+        }
+        for expected in states[..5].iter().rev() {
+            Undo.apply(&mut w);
+            assert_eq!(&state(&mut w), expected);
+        }
+        for expected in &states[1..] {
+            Redo.apply(&mut w);
+            assert_eq!(&state(&mut w), expected);
+        }
+        assert_eq!(shape(&mut w, "a").0, entity);
+        assert_eq!(document_io::CAPTURES.get(), captures);
+    }
+}
+
+#[test]
+fn board_actions_and_navigation_avoid_captures_and_keep_the_index_live() {
+    use boards::Edit::*;
+    let mut w = setup();
+    w.init_resource::<shape::ShapeIndex>();
+    Import(import::parse("root: R\nlayers: {one: {a -> b}; two: {c -> d}}").unwrap()).apply(&mut w);
+    let count = document_io::CAPTURES.get();
+    let cursor = w.resource::<History>().cursor;
+    Board(Select(1)).apply(&mut w);
+    assert_eq!(w.resource::<History>().cursor, cursor);
+    let a = shape::lookup(&mut w, "a").unwrap();
+    assert!(shape::lookup(&mut w, "root").is_none());
+    Board(Rename("renamed".into())).apply(&mut w);
+    Undo.apply(&mut w);
+    assert_eq!(shape::lookup(&mut w, "a"), Some(a));
+    assert_eq!(w.resource::<boards::Boards>().name(1), "one");
+    Redo.apply(&mut w);
+    let before = w.resource::<D2SourceState>().code.clone();
+    for edit in [Reorder(2), Duplicate("copy".into()), Remove, Clear] {
+        Board(edit).apply(&mut w);
+    }
+    for _ in 0..4 {
+        Undo.apply(&mut w);
+    }
+    assert_eq!(w.resource::<D2SourceState>().code, before);
+    check_arrow(&mut w, &["a", "b"]);
+    Board(Select(2)).apply(&mut w);
+    assert!(shape::lookup(&mut w, "a").is_none());
+    Redo.apply(&mut w);
+    assert_eq!(w.resource::<boards::Boards>().name(2), "renamed");
+    assert!(shape::lookup(&mut w, "a").is_some());
+    Undo.apply(&mut w);
+    check_arrow(&mut w, &["c", "d"]);
+    assert_eq!(document_io::CAPTURES.get(), count);
+}
+
+#[test]
+fn preview_source_is_batched_and_save_flushes_the_last_change() {
+    let mut w = setup();
+    w.init_resource::<PendingSource>();
+    Import(import::parse("a: original").unwrap()).apply(&mut w);
+    let a = shape::lookup(&mut w, "a").unwrap();
+    let mut item = w.get::<CanvasShape>(a).unwrap().clone();
+    for label in ["first", "second"] {
+        item.label = label.into();
+        PreviewShape(a, item.clone()).apply(&mut w);
+    }
+    assert!(w.resource::<D2SourceState>().code.contains("original"));
+    flush_preview_source(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("second"));
+    item.label = "last".into();
+    PreviewShape(a, item).apply(&mut w);
+    Save.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("last"));
+    assert!(!w.resource::<PendingSource>().0);
+    Undo.apply(&mut w);
+    assert!(w.resource::<D2SourceState>().code.contains("original"));
+}
+
+#[test]
+fn manual_vars_survive_undo_of_the_next_toolbar_edit() {
+    let mut w = setup();
+    Import(import::parse("a: A").unwrap()).apply(&mut w);
+    let code = "vars: {accent: blue}\na: A";
+    let vars = import::source_vars(code).unwrap();
+    set_component(&mut w, Some(vars.clone()));
+    write_source(&mut w, code.into());
+    Theme(3).apply(&mut w);
+    Undo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasVars>().single(&w).unwrap(), &vars);
+    assert_eq!(w.resource::<D2SourceState>().code, code);
+    Undo.apply(&mut w);
+    assert!(w.query::<&CanvasVars>().iter(&w).next().is_none());
+    Redo.apply(&mut w);
+    assert_eq!(w.query::<&CanvasVars>().single(&w).unwrap(), &vars);
 }

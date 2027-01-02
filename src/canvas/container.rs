@@ -41,7 +41,7 @@ fn subtree<'a>(id: &str, shapes: impl Iterator<Item = &'a CanvasShape>) -> HashS
     result
 }
 
-pub(super) fn translate(world: &mut World, id: &str, delta: Vec2) {
+pub(super) fn translate(world: &mut World, id: &str, delta: Vec2) -> HashSet<String> {
     let group = subtree(id, world.query::<&CanvasShape>().iter(world));
     for (s, mut tf) in world
         .query::<(&CanvasShape, &mut Transform)>()
@@ -51,19 +51,15 @@ pub(super) fn translate(world: &mut World, id: &str, delta: Vec2) {
             tf.translation += delta.extend(0.);
         }
     }
+    group
 }
 
 pub(super) fn move_to(world: &mut World, id: &str, to: Vec2) -> Option<Vec2> {
-    let from = world
-        .query::<(&CanvasShape, &Transform)>()
-        .iter(world)
-        .find(|(s, _)| s.id == id)?
-        .1
-        .translation
-        .truncate();
+    let entity = shape::lookup(world, id)?;
+    let from = world.get::<Transform>(entity)?.translation.truncate();
     if from != to {
         translate(world, id, to - from);
-        fit(world);
+        fit_branch(world, id, &mut HashSet::new());
     }
     Some(from)
 }
@@ -71,7 +67,17 @@ pub(super) fn move_to(world: &mut World, id: &str, to: Vec2) -> Option<Vec2> {
 // Recompute bottom-up, including on undo and after restoring browser positions.
 // Keep a fixed centre during child drags. Container meshes sit below edges (z=1).
 pub(super) fn fit(world: &mut World) {
-    fit_changed(world, HashSet::new(), &HashSet::new());
+    fit_changed(
+        world,
+        HashSet::new(),
+        &HashSet::new(),
+        &mut HashSet::new(),
+        None,
+    );
+}
+
+pub(super) fn fit_branch(world: &mut World, id: &str, affected: &mut HashSet<String>) {
+    fit_changed(world, HashSet::new(), &HashSet::new(), affected, Some(id));
 }
 
 // Record automatic rows before removing a member. After removal a gap is
@@ -88,11 +94,8 @@ fn automatic_rows(world: &mut World, mut parent: Option<String>) -> HashSet<Stri
         }) {
             rows.insert(id.clone());
         }
-        parent = world
-            .query::<&CanvasShape>()
-            .iter(world)
-            .find(|s| s.id == id)
-            .and_then(|s| s.parent_id.clone());
+        parent =
+            shape::lookup(world, &id).and_then(|e| world.get::<CanvasShape>(e)?.parent_id.clone());
     }
     rows
 }
@@ -108,7 +111,7 @@ fn row_items(world: &mut World, parent: &str) -> Vec<(String, Vec2, f32)> {
     children
 }
 
-fn close_gaps(world: &mut World, parent: &str) {
+fn close_gaps(world: &mut World, parent: &str, affected: &mut HashSet<String>) {
     let mut right_edge: Option<f32> = None;
     for (id, pos, width) in row_items(world, parent) {
         let left = pos.x - width * 0.5;
@@ -116,7 +119,7 @@ fn close_gaps(world: &mut World, parent: &str) {
         if let Some(edge) = right_edge {
             shift = (left - edge - GAP).max(0.);
             if shift > 0.01 {
-                translate(world, &id, Vec2::NEG_X * shift);
+                affected.extend(translate(world, &id, Vec2::NEG_X * shift));
             }
         }
         right_edge = Some(left + width - shift);
@@ -125,14 +128,36 @@ fn close_gaps(world: &mut World, parent: &str) {
 
 // Only membership changes recenter the affected containers. Ordinary drags
 // leave their centres fixed so that reversing a move restores exact bounds.
-fn fit_changed(world: &mut World, mut changed: HashSet<String>, rows: &HashSet<String>) {
+fn fit_changed(
+    world: &mut World,
+    mut changed: HashSet<String>,
+    rows: &HashSet<String>,
+    affected: &mut HashSet<String>,
+    branch: Option<&str>,
+) {
+    // Membership changes can touch two ancestor chains. Dragging a subtree
+    // leaves all relative bounds below its root unchanged.
+    let mut scope = HashSet::new();
+    for root in changed.iter().map(String::as_str).chain(branch) {
+        let mut id = Some(root.to_owned());
+        while let Some(key) = id {
+            if !scope.insert(key.clone()) {
+                break;
+            }
+            id = shape::lookup(world, &key)
+                .and_then(|e| world.get::<CanvasShape>(e)?.parent_id.clone());
+        }
+    }
+    let all = branch.is_none() && changed.is_empty();
     let mut groups: HashMap<String, Vec<Entity>> = HashMap::new();
     let mut basic = Vec::new();
     for (e, s) in world.query::<(Entity, &CanvasShape)>().iter(world) {
-        if let Some(p) = &s.parent_id {
+        if let Some(p) = &s.parent_id
+            && (all || scope.contains(p))
+        {
             groups.entry(p.clone()).or_default().push(e);
         }
-        if matches!(s.kind, ShapeKind::Basic(_)) {
+        if (all || scope.contains(&s.id)) && matches!(s.kind, ShapeKind::Basic(_)) {
             basic.push(e);
         }
     }
@@ -160,9 +185,10 @@ fn fit_changed(world: &mut World, mut changed: HashSet<String>, rows: &HashSet<S
                     changed.insert(p.clone());
                 }
                 if rows.contains(&key) {
-                    close_gaps(world, &key);
+                    close_gaps(world, &key, affected);
                 }
                 center_on_children(world, &key);
+                affected.insert(key);
             }
             let shape = world.get::<CanvasShape>(e).unwrap();
             let tf = world.get::<Transform>(e).unwrap();
@@ -182,6 +208,9 @@ fn fit_changed(world: &mut World, mut changed: HashSet<String>, rows: &HashSet<S
             } else if z < 0. {
                 z = 10.;
             }
+            if shape.size != size || tf.translation.z != z {
+                affected.insert(shape.id.clone());
+            }
             if shape.size != size {
                 let mut next = shape.clone();
                 next.size = size;
@@ -192,7 +221,12 @@ fn fit_changed(world: &mut World, mut changed: HashSet<String>, rows: &HashSet<S
     }
 }
 
-pub(super) fn reparent(world: &mut World, e: Entity, parent: Option<String>) -> bool {
+pub(super) fn reparent(
+    world: &mut World,
+    e: Entity,
+    parent: Option<String>,
+    affected: &mut HashSet<String>,
+) -> bool {
     let Some(s) = world.get::<CanvasShape>(e).cloned() else {
         return false;
     };
@@ -259,11 +293,13 @@ pub(super) fn reparent(world: &mut World, e: Entity, parent: Option<String>) -> 
     {
         text.near = None;
     }
-    translate(world, &id, target - old);
+    affected.extend(translate(world, &id, target - old));
     fit_changed(
         world,
         parent.into_iter().chain(s.parent_id).collect(),
         &rows,
+        affected,
+        None,
     );
     true
 }
@@ -293,17 +329,20 @@ fn center_on_children(world: &mut World, id: &str) {
     }
 }
 
-pub(super) fn delete_and_promote(world: &mut World, e: Entity) {
+pub(super) fn delete_and_promote(world: &mut World, e: Entity, affected: &mut HashSet<String>) {
     let s = world.get::<CanvasShape>(e).unwrap();
     let (id, parent) = (s.id.clone(), s.parent_id.clone());
     let rows = automatic_rows(world, parent.clone());
     for mut child in world.query::<&mut CanvasShape>().iter_mut(world) {
         if child.parent_id.as_ref() == Some(&id) {
+            affected.insert(child.id.clone());
             child.parent_id = parent.clone();
         }
     }
     world.despawn(e);
-    fit_changed(world, parent.into_iter().collect(), &rows);
+    if let Some(parent) = parent {
+        fit_changed(world, HashSet::from([parent]), &rows, affected, None);
+    }
 }
 
 // Lay out each imported subtree as a single block before positioning siblings.

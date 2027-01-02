@@ -37,7 +37,7 @@ impl Kind {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub name: String,
-    code: String,
+    pub(super) code: String,
 }
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct Boards {
@@ -98,11 +98,14 @@ impl Boards {
             && !name.eq_ignore_ascii_case("base")
             && !self.pages.iter().any(|p| p.name.eq_ignore_ascii_case(name))
     }
-    fn current(&mut self) -> &mut Page {
-        if self.active == 0 {
+    pub(super) fn current(&mut self) -> &mut Page {
+        self.page_mut(self.active)
+    }
+    pub(super) fn page_mut(&mut self, index: usize) -> &mut Page {
+        if index == 0 {
             &mut self.base
         } else {
-            &mut self.pages[self.active - 1]
+            &mut self.pages[index - 1]
         }
     }
     pub fn conflicts_with_descendant(&self, id: &str) -> bool {
@@ -284,25 +287,25 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
     if world.resource::<DragState>().0.is_some() {
         return;
     }
-    let before = CanvasDocument::capture(world);
-    let mut b = before.boards.clone();
+    let mut b = world.get_resource::<Boards>().cloned().unwrap_or_default();
+    let (previous, kind) = (b.active, b.kind);
     if b.kind.is_none() {
-        b.base.code = before.source.clone();
+        b.base
+            .code
+            .clone_from(&world.resource::<D2SourceState>().code);
     }
     let navigate = matches!(edit, Edit::Select(_));
     if !b.change(edit) {
         return;
     }
-    if b.kind.is_some() {
-        b.board_positions.extend(
-            before
-                .shapes
-                .iter()
-                .map(|s| (s.shape.id.clone(), s.position)),
-        );
+    h.prepare_edit(world);
+    let reload = b.active != previous || (b.active != 0 && b.kind != kind);
+    if b.kind.is_some() && reload {
+        for (s, t) in world.query::<(&CanvasShape, &Transform)>().iter(world) {
+            b.board_positions.insert(s.id.clone(), t.translation);
+        }
     }
-    let reload =
-        b.active != before.boards.active || (b.active != 0 && b.kind != before.boards.kind);
+    let source = b.source();
     if reload {
         let inherited_arrows;
         (b.inherited, b.origins, inherited_arrows) =
@@ -327,31 +330,152 @@ pub(super) fn apply(world: &mut World, h: &mut History, edit: Edit) {
             world.insert_resource(grid::GridWarning(error, 4.));
             return;
         }
-        CanvasAction::Import(graph).edit(world);
-        world.flush();
-        let mut locked = Vec::new();
-        for (entity, shape, mut t) in world
-            .query::<(Entity, &CanvasShape, &mut Transform)>()
-            .iter_mut(world)
-        {
-            if b.locked(&shape.id) {
-                locked.push(entity);
-            }
-            if let Some(pos) = b.board_positions.get(&shape.id) {
-                t.translation = *pos;
-            }
+        if b.kind.is_none() {
+            b = default();
         }
-        for entity in locked {
-            world.entity_mut(entity).insert(InheritedBoard);
-        }
+        // The parser already owns the new page. Reuse it as the history base
+        // instead of recapturing the entire ECS before and after navigation.
+        let mut page = graph.board_document(b, source);
+        page.restore(world);
         container::fit(world);
+        for item in &mut page.shapes {
+            let entity = shape::lookup(world, &item.shape.id).unwrap();
+            item.position = world.get::<Transform>(entity).unwrap().translation;
+            item.shape.size = world.get::<CanvasShape>(entity).unwrap().size;
+        }
+        if navigate {
+            h.navigate(page);
+        } else {
+            h.record_after(page);
+        }
+    } else {
+        if b.kind.is_none() {
+            b = default();
+        }
+        write_source(world, source.clone());
+        world.insert_resource(b.clone());
+        h.board_metadata(b, source);
     }
-    if !navigate {
-        h.push(Entry::Document(Box::new(before)));
+}
+
+// Renames and reordering don't need a copy of any page's D2 text.
+enum PageChanges {
+    Rename { index: usize, name: String },
+    Reorder { from: usize, to: usize },
+    Entries(Vec<history::Edit<Page>>),
+}
+
+impl PageChanges {
+    fn between(from: &Boards, to: &Boards) -> Self {
+        if from.pages.len() == to.pages.len() && from.active > 0 && to.active > 0 {
+            let (a, b) = (from.active - 1, to.active - 1);
+            if a == b
+                && from.pages[a].name != to.pages[b].name
+                && from.pages[a].code == to.pages[b].code
+                && from.pages[..a] == to.pages[..b]
+                && from.pages[a + 1..] == to.pages[b + 1..]
+            {
+                return Self::Rename {
+                    index: a,
+                    name: to.pages[b].name.clone(),
+                };
+            }
+            if a != b
+                && from.pages[a] == to.pages[b]
+                && from.pages[..a]
+                    .iter()
+                    .chain(&from.pages[a + 1..])
+                    .eq(to.pages[..b].iter().chain(&to.pages[b + 1..]))
+            {
+                return Self::Reorder { from: a, to: b };
+            }
+        }
+        Self::Entries(history::edits(&from.pages, &to.pages))
     }
-    write_source(world, b.source());
-    if b.kind.is_none() {
-        b = default();
+
+    fn exchange(&mut self, pages: &mut Vec<Page>) {
+        match self {
+            Self::Rename { index, name } => std::mem::swap(&mut pages[*index].name, name),
+            Self::Reorder { from, to } => {
+                let page = pages.remove(*from);
+                pages.insert(*to, page);
+                std::mem::swap(from, to);
+            }
+            Self::Entries(edits) => {
+                for edit in edits {
+                    edit.exchange(pages);
+                }
+            }
+        }
     }
-    world.insert_resource(b);
+}
+
+// Keep inactive pages out of the history of edits on the current board.
+pub(super) struct BoardChanges {
+    pub(super) reload: bool,
+    kind: Option<Kind>,
+    active: usize,
+    base_code: Option<history::TextEdit>,
+    pages: PageChanges,
+    inherited: Vec<history::Edit<String>>,
+    origins: Vec<(String, Option<usize>)>,
+    positions: Vec<(String, Option<Vec3>)>,
+}
+
+fn map_changes<T: Copy + PartialEq>(
+    from: &HashMap<String, T>,
+    to: &HashMap<String, T>,
+) -> Vec<(String, Option<T>)> {
+    let mut changes: Vec<_> = from
+        .keys()
+        .filter(|k| !to.contains_key(*k))
+        .map(|k| (k.clone(), None))
+        .collect();
+    changes.extend(
+        to.iter()
+            .filter(|(k, v)| from.get(*k) != Some(*v))
+            .map(|(k, v)| (k.clone(), Some(*v))),
+    );
+    changes
+}
+
+fn exchange_map<T>(changes: &mut [(String, Option<T>)], map: &mut HashMap<String, T>) {
+    for (key, value) in changes {
+        *value = match value.take() {
+            Some(v) => map.insert(key.clone(), v),
+            None => map.remove(key),
+        };
+    }
+}
+
+impl BoardChanges {
+    pub(super) fn between(from: &Boards, to: &Boards) -> Option<Box<Self>> {
+        if from == to {
+            return None;
+        }
+        Some(Box::new(Self {
+            reload: from.active != to.active || from.origins != to.origins,
+            kind: to.kind,
+            active: to.active,
+            base_code: history::TextEdit::between(&from.base.code, &to.base.code),
+            pages: PageChanges::between(from, to),
+            inherited: history::edits(&from.inherited, &to.inherited),
+            origins: map_changes(&from.origins, &to.origins),
+            positions: map_changes(&from.board_positions, &to.board_positions),
+        }))
+    }
+
+    pub(super) fn exchange(&mut self, boards: &mut Boards) {
+        std::mem::swap(&mut self.kind, &mut boards.kind);
+        std::mem::swap(&mut self.active, &mut boards.active);
+        if let Some(edit) = &mut self.base_code {
+            edit.exchange(&mut boards.base.code);
+        }
+        self.pages.exchange(&mut boards.pages);
+        for edit in &mut self.inherited {
+            edit.exchange(&mut boards.inherited);
+        }
+        exchange_map(&mut self.origins, &mut boards.origins);
+        exchange_map(&mut self.positions, &mut boards.board_positions);
+    }
 }

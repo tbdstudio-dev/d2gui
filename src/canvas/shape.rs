@@ -83,7 +83,40 @@ fn next_spawn_z() -> f32 {
 #[derive(Event, Debug, Clone, Copy)]
 pub struct OpenShapeEditorEvent(pub Entity);
 
+use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
+
+#[derive(Resource, Default)]
+pub(super) struct ShapeIndex(std::collections::HashMap<String, Entity>);
+
+fn index_shape(mut world: DeferredWorld, context: HookContext) {
+    let id = world.get::<CanvasShape>(context.entity).unwrap().id.clone();
+    if let Some(mut index) = world.get_resource_mut::<ShapeIndex>() {
+        index.0.insert(id, context.entity);
+    }
+}
+
+fn unindex_shape(mut world: DeferredWorld, context: HookContext) {
+    let id = world.get::<CanvasShape>(context.entity).unwrap().id.clone();
+    if let Some(mut index) = world.get_resource_mut::<ShapeIndex>() {
+        index.0.remove(&id);
+    }
+}
+
+pub(super) fn lookup(world: &mut World, id: &str) -> Option<Entity> {
+    // Standalone command worlds can be created without the canvas plugin.
+    if !world.contains_resource::<ShapeIndex>() {
+        let ids = world
+            .query::<(Entity, &CanvasShape)>()
+            .iter(world)
+            .map(|(e, s)| (s.id.clone(), e))
+            .collect();
+        world.insert_resource(ShapeIndex(ids));
+    }
+    world.resource::<ShapeIndex>().0.get(id).copied()
+}
+
 #[derive(Component, Clone, Debug, PartialEq)]
+#[component(on_add = index_shape, on_remove = unindex_shape)]
 pub struct CanvasShape {
     pub id: String,
     pub label: String,
@@ -395,14 +428,17 @@ pub(super) fn refresh_shape(world: &mut World, ent: Entity, shape: CanvasShape) 
         .map(|c| c.iter().collect::<Vec<_>>())
         .unwrap_or_default();
     if resized {
-        for child in children {
-            world.despawn(child);
-        }
         if let Some(mut sprite) = world.get_mut::<Sprite>(ent) {
             sprite.custom_size = Some(shape.size);
         }
         world.entity_mut(ent).insert(shape);
+        // Keep Children attached while replacing visuals. Removing the last
+        // child first can reorder shapes in the ECS query used for D2 output.
         spawn_visuals(world, ent);
+        world.flush();
+        for child in children {
+            world.despawn(child);
+        }
     } else {
         for child in children {
             let text = if world.get::<ShapeTitleText>(child).is_some() {
@@ -560,7 +596,7 @@ fn on_shape_drag(
         let delta = Vec2::new(drag.delta.x, -drag.delta.y);
         commands.queue(move |world: &mut World| {
             super::container::translate(world, &id, delta);
-            super::container::fit(world);
+            super::container::fit_branch(world, &id, &mut std::collections::HashSet::new());
         });
     }
 }

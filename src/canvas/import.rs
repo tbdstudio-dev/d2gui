@@ -1,7 +1,7 @@
 use super::{
     ArrowNode, CanvasShape, CanvasVars,
     arrow::{ArrowDirection, ArrowHeadAssets, ArrowStyle, CanvasArrow, spawn_styled_arrow},
-    document::ArrowData,
+    document::{ArrowData, CanvasDocument, ShapeData},
     shape::{
         ClassMember, Dimensions, LabelFont, ShapeKind, SqlColumn, TextFormat, TextShape, TextStyle,
     },
@@ -656,9 +656,9 @@ pub(super) fn board_positions<'a>(
 }
 
 pub(super) fn has_shape_id<'a>(pages: impl Iterator<Item = &'a str>, id: &str) -> bool {
-    pages.into_iter().any(|code| {
-        parse_page(code).is_some_and(|graph| graph.shapes.iter().any(|s| s.id == id))
-    })
+    pages
+        .into_iter()
+        .any(|code| parse_page(code).is_some_and(|graph| graph.shapes.iter().any(|s| s.id == id)))
 }
 
 pub(super) fn parse_page(code: &str) -> Option<ParsedGraph> {
@@ -696,6 +696,54 @@ impl ParsedGraph {
     }
 }
 
+fn positioned(
+    mut shapes: Vec<CanvasShape>,
+    boards: Option<&super::action::boards::Boards>,
+) -> impl Iterator<Item = ShapeData> + '_ {
+    let positions = if shapes.iter().any(|s| s.parent_id.is_some()) {
+        super::container::initial_positions(&mut shapes)
+    } else {
+        default()
+    };
+    let mut left = -(shapes.iter().map(|s| s.size.x).sum::<f32>()
+        + 35. * shapes.len().saturating_sub(1) as f32)
+        * 0.5;
+    shapes.into_iter().enumerate().map(move |(idx, shape)| {
+        let x = left + shape.size.x * 0.5;
+        left += shape.size.x + 35.;
+        let y = if idx % 2 == 0 { 20. } else { -20. };
+        let z = (idx + 1) as f32 * 10.;
+        let id = &shape.id;
+        let pos = positions.get(id).copied().unwrap_or(Vec2::new(x, y));
+        let location = boards
+            .and_then(|b| b.board_positions.get(id))
+            .copied()
+            .unwrap_or(pos.extend(z));
+        ShapeData {
+            shape,
+            position: location,
+        }
+    })
+}
+
+impl ParsedGraph {
+    pub(super) fn board_document(
+        self,
+        boards: super::action::boards::Boards,
+        source: String,
+    ) -> CanvasDocument {
+        let shapes = positioned(self.shapes, Some(&boards)).collect();
+        CanvasDocument {
+            shapes,
+            arrows: self.arrows,
+            layout: self.settings.explicit(),
+            vars: (!self.vars.is_empty()).then_some(self.vars),
+            boards,
+            source,
+        }
+    }
+}
+
 pub(crate) fn spawn_import(
     commands: &mut Commands,
     arrow_assets: &ArrowHeadAssets,
@@ -704,7 +752,7 @@ pub(crate) fn spawn_import(
     let ParsedGraph {
         settings,
         vars,
-        mut shapes,
+        shapes,
         arrows: parsed_arrows,
         boards,
     } = graph;
@@ -715,32 +763,18 @@ pub(crate) fn spawn_import(
     if let Some(settings) = settings.explicit() {
         commands.spawn(settings);
     }
-    let positions = if shapes.iter().any(|s| s.parent_id.is_some()) {
-        super::container::initial_positions(&mut shapes)
-    } else {
-        default()
-    };
-    let mut left = -(shapes.iter().map(|s| s.size.x).sum::<f32>()
-        + 35. * shapes.len().saturating_sub(1) as f32)
-        * 0.5;
-    let mut id_to_entity = Vec::with_capacity(shapes.len());
-    for (idx, shape) in shapes.into_iter().enumerate() {
-        let x = left + shape.size.x * 0.5;
-        left += shape.size.x + 35.;
-        let y = if idx % 2 == 0 { 20. } else { -20. };
-        let z = (idx + 1) as f32 * 10.;
+    let mut id_to_entity = std::collections::HashMap::with_capacity(shapes.len());
+    for ShapeData {
+        shape,
+        position: location,
+    } in positioned(shapes, boards.as_ref())
+    {
         let id = shape.id.clone();
-        let pos = positions.get(&id).copied().unwrap_or(Vec2::new(x, y));
-        let location = boards
-            .as_ref()
-            .and_then(|b| b.board_positions.get(&id))
-            .copied()
-            .unwrap_or(pos.extend(z));
         let ent = spawn_draggable_shape(commands, location.truncate(), shape);
         commands
             .entity(ent)
             .insert(Transform::from_translation(location));
-        id_to_entity.push((id, ent));
+        id_to_entity.insert(id, ent);
     }
 
     if let Some(b) = boards {
@@ -757,13 +791,10 @@ pub(crate) fn spawn_import(
         let nodes: Vec<ArrowNode> = ids
             .into_iter()
             .filter_map(|id| {
-                id_to_entity
-                    .iter()
-                    .find(|(eid, _)| eid == &id)
-                    .map(|(_, ent)| ArrowNode {
-                        entity: *ent,
-                        shape_id: id,
-                    })
+                id_to_entity.get(&id).map(|ent| ArrowNode {
+                    entity: *ent,
+                    shape_id: id,
+                })
             })
             .collect();
         if nodes.len() >= 2 {
